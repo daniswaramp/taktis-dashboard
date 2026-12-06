@@ -1,0 +1,1550 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type Block,
+  type BlockType,
+  type FileRecord,
+  type KanbanContent,
+  type Page,
+  type ReminderContent,
+} from '@/lib/types';
+import { FileBlock, uploadFileViaSignedUrl } from './FileBlock';
+import { createDefaultKanbanContent, KanbanBlock } from './KanbanBlock';
+import { filterSlashCommands, SlashMenu, type SlashCommandItem } from './SlashMenu';
+
+const TEXT_SPLIT_TYPES: ReadonlySet<BlockType> = new Set([
+  'paragraph',
+  'heading_1',
+  'heading_2',
+  'heading_3',
+  'bullet_list',
+  'numbered_list',
+  'todo',
+  'quote',
+  'callout',
+]);
+
+function getDefaultContent(type: BlockType): Record<string, unknown> {
+  switch (type) {
+    case 'paragraph':
+    case 'heading_1':
+    case 'heading_2':
+    case 'heading_3':
+    case 'bullet_list':
+    case 'numbered_list':
+    case 'quote':
+      return { text: '' };
+    case 'todo':
+      return { text: '', checked: false };
+    case 'toggle':
+      return { title: '', body: '', open: false };
+    case 'callout':
+      return { text: '', icon: '💡' };
+    case 'code':
+      return { text: '', language: 'plaintext' };
+    case 'divider':
+      return {};
+    case 'kanban':
+      return createDefaultKanbanContent() as unknown as Record<string, unknown>;
+    case 'reminder':
+      return { title: '', due_at: null, completed: false, note: '' };
+    case 'file':
+      return { file_id: null };
+    case 'child_page':
+      return { title: 'Untitled' };
+  }
+}
+
+export function toDatetimeLocalValue(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const yyyy = date.getFullYear();
+  const mm = pad(date.getMonth() + 1);
+  const dd = pad(date.getDate());
+  const hh = pad(date.getHours());
+  const min = pad(date.getMinutes());
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+}
+
+export function fromDatetimeLocalValue(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
+}
+
+function getBlockText(block: Block): string {
+  const val = block.content?.text;
+  return typeof val === 'string' ? val : '';
+}
+
+function AutoResizeTextarea({
+  value,
+  onChange,
+  onKeyDown,
+  onFocus,
+  onBlur,
+  placeholder,
+  className,
+  textareaRef,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  placeholder?: string;
+  className?: string;
+  textareaRef?: (el: HTMLTextAreaElement | null) => void;
+  ariaLabel?: string;
+}) {
+  const localRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+
+  return (
+    <textarea
+      ref={(el) => {
+        localRef.current = el;
+        textareaRef?.(el);
+      }}
+      rows={1}
+      value={value}
+      onChange={onChange}
+      onKeyDown={onKeyDown}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      className={`w-full resize-none overflow-hidden bg-transparent outline-none ${className ?? ''}`}
+    />
+  );
+}
+
+interface SlashState {
+  blockId: string;
+  slashIndex: number;
+  cursorPos: number;
+  query: string;
+  selectedIndex: number;
+}
+
+interface PageEditorProps {
+  page: Page;
+  blocks: Block[];
+  files: FileRecord[];
+  allPages: Page[];
+  templates: Page[];
+  onPageMetaUpdated: (updated: Page) => void;
+  onBlocksUpdated: (nextBlocks: Block[]) => void;
+  onFilesUpdated: (nextFiles: FileRecord[]) => void;
+  onSelectPage: (pageId: string) => void;
+  onCreateSubPage: (parentId: string) => Promise<void>;
+  onDeletePage: (pageId: string) => Promise<void>;
+  onReloadPage: () => Promise<void>;
+  onPagesRefresh: () => void;
+  onDirtyBlockChange: (blockId: string, dirty: boolean) => void;
+  onActiveBlockChange: (blockId: string | null) => void;
+  onDirtyPageMetaChange: (dirty: boolean) => void;
+}
+
+export function PageEditor({
+  page,
+  blocks,
+  files,
+  allPages,
+  templates,
+  onPageMetaUpdated,
+  onBlocksUpdated,
+  onFilesUpdated,
+  onSelectPage,
+  onCreateSubPage,
+  onDeletePage,
+  onReloadPage,
+  onPagesRefresh,
+  onDirtyBlockChange,
+  onActiveBlockChange,
+  onDirtyPageMetaChange,
+}: PageEditorProps) {
+  const [slashState, setSlashState] = useState<SlashState | null>(null);
+  const [templatePicker, setTemplatePicker] = useState<{
+    blockId: string;
+    deleteTriggerBlock: boolean;
+  } | null>(null);
+  const [confirmDeletePage, setConfirmDeletePage] = useState(false);
+  const [pageDropActive, setPageDropActive] = useState(false);
+  const [uploadingBanner, setUploadingBanner] = useState<string | null>(null);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const pageRef = useRef(page);
+  pageRef.current = page;
+
+  const blockTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const pendingBlockPatchesRef = useRef<Map<string, Record<string, unknown>>>(new Map());
+  const metaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingMetaPatchRef = useRef<{ pageId: string; title: string; icon: string | null } | null>(
+    null
+  );
+  const blockInputRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const slashFileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingFileSlashRef = useRef<{ blockId: string; replaceCurrent: boolean } | null>(null);
+
+  // Flush pending debounced edits and clean up timers when switching pages or unmounting.
+  useEffect(() => {
+    setSlashState(null);
+    setTemplatePicker(null);
+    setConfirmDeletePage(false);
+    setErrorBanner(null);
+
+    const timers = blockTimersRef.current;
+    const pendingBlocks = pendingBlockPatchesRef.current;
+    return () => {
+      for (const [blockId, timer] of timers.entries()) {
+        clearTimeout(timer);
+        const content = pendingBlocks.get(blockId);
+        if (content !== undefined) {
+          pendingBlocks.delete(blockId);
+          void fetch(`/api/v1/blocks/${blockId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content }),
+            keepalive: true,
+          });
+        }
+      }
+      timers.clear();
+      pendingBlocks.clear();
+
+      if (metaTimerRef.current) {
+        clearTimeout(metaTimerRef.current);
+        metaTimerRef.current = null;
+        const meta = pendingMetaPatchRef.current;
+        pendingMetaPatchRef.current = null;
+        if (meta) {
+          void fetch(`/api/v1/pages/${meta.pageId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: meta.title, icon: meta.icon }),
+            keepalive: true,
+          });
+        }
+      }
+    };
+  }, [page.id]);
+
+  const pageMap = useMemo(() => {
+    return new Map(allPages.map((p) => [p.id, p]));
+  }, [allPages]);
+
+  const fileMap = useMemo(() => {
+    return new Map(files.map((f) => [f.id, f]));
+  }, [files]);
+
+  const breadcrumbs = useMemo(() => {
+    const chain: Page[] = [];
+    const seen = new Set<string>([page.id]);
+    let currParentId = page.parent_id;
+    while (currParentId && !seen.has(currParentId)) {
+      seen.add(currParentId);
+      const parent = pageMap.get(currParentId);
+      if (!parent) break;
+      chain.unshift(parent);
+      currParentId = parent.parent_id;
+    }
+    return chain;
+  }, [page.id, page.parent_id, pageMap]);
+
+  const numberedIndices = useMemo(() => {
+    const map = new Map<string, number>();
+    let count = 0;
+    for (const blk of blocks) {
+      if (blk.type === 'numbered_list') {
+        count += 1;
+        map.set(blk.id, count);
+      } else {
+        count = 0;
+      }
+    }
+    return map;
+  }, [blocks]);
+
+  const focusBlock = (blockId: string) => {
+    requestAnimationFrame(() => {
+      const el = blockInputRefs.current.get(blockId);
+      if (el && typeof el.focus === 'function') {
+        el.focus();
+      }
+    });
+  };
+
+  const schedulePageMetaSave = (patch: { title?: string; icon?: string | null }) => {
+    const updatedLocal: Page = { ...pageRef.current, ...patch };
+    onPageMetaUpdated(updatedLocal);
+    onDirtyPageMetaChange(true);
+    setSaveStatus('saving');
+
+    if (metaTimerRef.current) {
+      clearTimeout(metaTimerRef.current);
+    }
+
+    const targetPageId = page.id;
+    pendingMetaPatchRef.current = {
+      pageId: targetPageId,
+      title: updatedLocal.title,
+      icon: updatedLocal.icon,
+    };
+    metaTimerRef.current = setTimeout(async () => {
+      metaTimerRef.current = null;
+      pendingMetaPatchRef.current = null;
+      try {
+        const res = await fetch(`/api/v1/pages/${targetPageId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: updatedLocal.title,
+            icon: updatedLocal.icon,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error('Failed to save page title');
+        }
+        const data = (await res.json()) as { page: Page };
+        if (pageRef.current.id === targetPageId) {
+          onPageMetaUpdated(data.page);
+        }
+        setSaveStatus('saved');
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to update page');
+        setSaveStatus('idle');
+      } finally {
+        onDirtyPageMetaChange(false);
+      }
+    }, 400);
+  };
+
+  const toggleTemplateFlag = async () => {
+    setSaveStatus('saving');
+    try {
+      const res = await fetch(`/api/v1/pages/${page.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_template: !page.is_template }),
+      });
+      if (!res.ok) {
+        throw new Error('Failed to update template status');
+      }
+      const data = (await res.json()) as { page: Page };
+      onPageMetaUpdated(data.page);
+      onPagesRefresh();
+      setSaveStatus('saved');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to update template flag');
+      setSaveStatus('idle');
+    }
+  };
+
+  const persistBlockPatch = async (
+    blockId: string,
+    patch: { type?: BlockType; content: Record<string, unknown> }
+  ) => {
+    setSaveStatus('saving');
+    onDirtyBlockChange(blockId, true);
+    try {
+      const res = await fetch(`/api/v1/blocks/${blockId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        throw new Error('Failed to save block');
+      }
+      setSaveStatus('saved');
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to save block');
+      setSaveStatus('idle');
+    } finally {
+      if (!blockTimersRef.current.has(blockId)) {
+        onDirtyBlockChange(blockId, false);
+      }
+    }
+  };
+
+  const commitBlocks = (nextBlocks: Block[]) => {
+    blocksRef.current = nextBlocks;
+    onBlocksUpdated(nextBlocks);
+  };
+
+  const commitFiles = (nextFiles: FileRecord[]) => {
+    filesRef.current = nextFiles;
+    onFilesUpdated(nextFiles);
+  };
+
+  const updateBlockContentDebounced = (
+    blockId: string,
+    nextContent: Record<string, unknown>,
+    immediate = false
+  ) => {
+    commitBlocks(
+      blocksRef.current.map((b) => (b.id === blockId ? { ...b, content: nextContent } : b))
+    );
+    onDirtyBlockChange(blockId, true);
+    setSaveStatus('saving');
+
+    const existingTimer = blockTimersRef.current.get(blockId);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      blockTimersRef.current.delete(blockId);
+    }
+
+    if (immediate) {
+      pendingBlockPatchesRef.current.delete(blockId);
+      void persistBlockPatch(blockId, { content: nextContent });
+      return;
+    }
+
+    pendingBlockPatchesRef.current.set(blockId, nextContent);
+    const timer = setTimeout(() => {
+      blockTimersRef.current.delete(blockId);
+      pendingBlockPatchesRef.current.delete(blockId);
+      void persistBlockPatch(blockId, { content: nextContent });
+    }, 400);
+
+    blockTimersRef.current.set(blockId, timer);
+  };
+
+  const insertBlockAfter = async (
+    afterBlockId: string | null,
+    type: BlockType,
+    content?: Record<string, unknown>
+  ): Promise<Block | null> => {
+    const current = blocksRef.current;
+    const afterIdx = afterBlockId ? current.findIndex((b) => b.id === afterBlockId) : current.length - 1;
+    let position: number | undefined;
+    if (afterIdx >= 0 && afterIdx < current.length - 1) {
+      position = (current[afterIdx].position + current[afterIdx + 1].position) / 2;
+    } else if (current.length > 0) {
+      position = current[current.length - 1].position + 1;
+    }
+
+    try {
+      const res = await fetch(`/api/v1/pages/${page.id}/blocks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type,
+          content: content ?? getDefaultContent(type),
+          position,
+        }),
+      });
+      if (!res.ok) {
+        throw new Error('Failed to add block');
+      }
+      const data = (await res.json()) as { blocks: Block[] };
+      const created = data.blocks[0];
+      if (!created) return null;
+
+      const updated = [...blocksRef.current, created].sort((a, b) => a.position - b.position);
+      commitBlocks(updated);
+      if (type === 'child_page') {
+        onPagesRefresh();
+      }
+      return created;
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to create block');
+      return null;
+    }
+  };
+
+  const deleteBlockById = async (blockId: string, focusPrevious = false) => {
+    const current = blocksRef.current;
+    const idx = current.findIndex((b) => b.id === blockId);
+    const prevBlock = idx > 0 ? current[idx - 1] : null;
+
+    const timer = blockTimersRef.current.get(blockId);
+    if (timer) {
+      clearTimeout(timer);
+      blockTimersRef.current.delete(blockId);
+    }
+    pendingBlockPatchesRef.current.delete(blockId);
+    onDirtyBlockChange(blockId, false);
+
+    commitBlocks(current.filter((b) => b.id !== blockId));
+    if (focusPrevious && prevBlock) {
+      focusBlock(prevBlock.id);
+    }
+
+    try {
+      const res = await fetch(`/api/v1/blocks/${blockId}`, { method: 'DELETE' });
+      if (!res.ok) {
+        throw new Error('Failed to delete block');
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to delete block');
+      await onReloadPage();
+    }
+  };
+
+  const moveBlock = async (blockId: string, direction: -1 | 1) => {
+    const current = blocksRef.current;
+    const idx = current.findIndex((b) => b.id === blockId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= current.length) return;
+
+    const reordered = [...current];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(targetIdx, 0, moved);
+    commitBlocks(reordered);
+
+    try {
+      const res = await fetch(`/api/v1/pages/${page.id}/blocks/reorder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ordered_block_ids: reordered.map((b) => b.id) }),
+      });
+      if (!res.ok) {
+        throw new Error('Failed to reorder blocks');
+      }
+      const data = (await res.json()) as { blocks: Block[] };
+      commitBlocks(data.blocks);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to reorder blocks');
+      await onReloadPage();
+    }
+  };
+
+  const convertBlockType = async (
+    blockId: string,
+    nextType: BlockType,
+    nextContent: Record<string, unknown>
+  ) => {
+    const timer = blockTimersRef.current.get(blockId);
+    if (timer) {
+      clearTimeout(timer);
+      blockTimersRef.current.delete(blockId);
+    }
+    pendingBlockPatchesRef.current.delete(blockId);
+
+    commitBlocks(
+      blocksRef.current.map((b) =>
+        b.id === blockId ? { ...b, type: nextType, content: nextContent } : b
+      )
+    );
+    await persistBlockPatch(blockId, { type: nextType, content: nextContent });
+    if (TEXT_SPLIT_TYPES.has(nextType) || nextType === 'code' || nextType === 'toggle') {
+      focusBlock(blockId);
+    }
+  };
+
+  const handleTextChange = (block: Block, value: string, cursorPos: number | null) => {
+    const nextContent = { ...block.content, text: value };
+    updateBlockContentDebounced(block.id, nextContent);
+
+    if (cursorPos !== null && TEXT_SPLIT_TYPES.has(block.type)) {
+      const beforeCursor = value.slice(0, cursorPos);
+      const match = beforeCursor.match(/(?:^|\s)(\/[^\s]*)$/);
+      if (match) {
+        const token = match[1];
+        const slashIndex = cursorPos - token.length;
+        const query = token.slice(1);
+        setSlashState({
+          blockId: block.id,
+          slashIndex,
+          cursorPos,
+          query,
+          selectedIndex: 0,
+        });
+        return;
+      }
+    }
+
+    if (slashState?.blockId === block.id) {
+      setSlashState(null);
+    }
+  };
+
+  const executeSlashCommand = async (item: SlashCommandItem) => {
+    if (!slashState) return;
+    const targetBlock = blocksRef.current.find((b) => b.id === slashState.blockId);
+    const { blockId, slashIndex, cursorPos } = slashState;
+    setSlashState(null);
+
+    if (!targetBlock) return;
+    const fullText = getBlockText(targetBlock);
+    const stripped = `${fullText.slice(0, slashIndex)}${fullText.slice(cursorPos)}`;
+    const isEmptyAfterStrip = stripped.trim() === '';
+
+    if (item.action === 'template') {
+      if (!isEmptyAfterStrip) {
+        updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
+      }
+      setTemplatePicker({ blockId, deleteTriggerBlock: isEmptyAfterStrip });
+      return;
+    }
+
+    if (item.action === 'file') {
+      if (!isEmptyAfterStrip) {
+        updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
+      }
+      pendingFileSlashRef.current = { blockId, replaceCurrent: isEmptyAfterStrip };
+      slashFileInputRef.current?.click();
+      return;
+    }
+
+    if (item.action === 'child_page') {
+      const created = await insertBlockAfter(blockId, 'child_page', { title: 'Untitled' });
+      if (isEmptyAfterStrip && created) {
+        await deleteBlockById(blockId, false);
+      } else if (!isEmptyAfterStrip) {
+        updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
+      }
+      return;
+    }
+
+    const freshContent = getDefaultContent(item.action);
+    if (isEmptyAfterStrip) {
+      await convertBlockType(blockId, item.action, freshContent);
+    } else {
+      updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
+      const created = await insertBlockAfter(blockId, item.action, freshContent);
+      if (created) {
+        focusBlock(created.id);
+      }
+    }
+  };
+
+  const handleApplyTemplateInline = async (templateId: string) => {
+    if (!templatePicker) return;
+    const { blockId, deleteTriggerBlock } = templatePicker;
+    setTemplatePicker(null);
+
+    try {
+      const res = await fetch(`/api/v1/templates/${templateId}/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ page_id: page.id }),
+      });
+      if (!res.ok) {
+        throw new Error('Failed to apply template');
+      }
+      if (deleteTriggerBlock) {
+        await fetch(`/api/v1/blocks/${blockId}`, { method: 'DELETE' });
+      }
+      await onReloadPage();
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Failed to apply template');
+    }
+  };
+
+  const handleSlashFileChosen = async (chosenFile: File) => {
+    const pending = pendingFileSlashRef.current;
+    pendingFileSlashRef.current = null;
+    if (!pending) return;
+
+    setUploadingBanner(`Uploading ${chosenFile.name}…`);
+    setErrorBanner(null);
+    try {
+      let targetBlockId = pending.blockId;
+      if (pending.replaceCurrent) {
+        await convertBlockType(targetBlockId, 'file', { file_id: null });
+      } else {
+        const created = await insertBlockAfter(pending.blockId, 'file', { file_id: null });
+        if (!created) return;
+        targetBlockId = created.id;
+      }
+
+      const uploaded = await uploadFileViaSignedUrl(chosenFile, {
+        pageId: page.id,
+        blockId: targetBlockId,
+      });
+      commitFiles([uploaded, ...filesRef.current]);
+      await persistBlockPatch(targetBlockId, { content: { file_id: uploaded.id } });
+      commitBlocks(
+        blocksRef.current.map((b) =>
+          b.id === targetBlockId ? { ...b, type: 'file', content: { file_id: uploaded.id } } : b
+        )
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'File upload failed');
+    } finally {
+      setUploadingBanner(null);
+    }
+  };
+
+  const handlePageLevelFileDrop = async (fileList: FileList) => {
+    const droppedFiles = Array.from(fileList);
+    if (droppedFiles.length === 0) return;
+
+    setUploadingBanner(`Uploading ${droppedFiles.length} file(s)…`);
+    setErrorBanner(null);
+    try {
+      for (const file of droppedFiles) {
+        const created = await insertBlockAfter(null, 'file', { file_id: null });
+        if (!created) continue;
+        const uploaded = await uploadFileViaSignedUrl(file, {
+          pageId: page.id,
+          blockId: created.id,
+        });
+        commitFiles([uploaded, ...filesRef.current]);
+        await persistBlockPatch(created.id, { content: { file_id: uploaded.id } });
+        commitBlocks(
+          blocksRef.current.map((b) =>
+            b.id === created.id ? { ...b, content: { file_id: uploaded.id } } : b
+          )
+        );
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Drop upload failed');
+    } finally {
+      setUploadingBanner(null);
+    }
+  };
+
+  const handleTextKeyDown = async (
+    block: Block,
+    e: React.KeyboardEvent<HTMLTextAreaElement>
+  ) => {
+    if (slashState && slashState.blockId === block.id) {
+      const items = filterSlashCommands(slashState.query);
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (items.length > 0) {
+          setSlashState((prev) =>
+            prev ? { ...prev, selectedIndex: (prev.selectedIndex + 1) % items.length } : null
+          );
+        }
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (items.length > 0) {
+          setSlashState((prev) =>
+            prev
+              ? { ...prev, selectedIndex: (prev.selectedIndex - 1 + items.length) % items.length }
+              : null
+          );
+        }
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = items[slashState.selectedIndex];
+        if (chosen) {
+          await executeSlashCommand(chosen);
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSlashState(null);
+        return;
+      }
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey && TEXT_SPLIT_TYPES.has(block.type)) {
+      e.preventDefault();
+      const target = e.currentTarget;
+      const start = target.selectionStart ?? getBlockText(block).length;
+      const end = target.selectionEnd ?? start;
+      const currentText = getBlockText(block);
+      const before = currentText.slice(0, start);
+      const after = currentText.slice(end);
+
+      if (before !== currentText) {
+        updateBlockContentDebounced(block.id, { ...block.content, text: before }, true);
+      }
+      const created = await insertBlockAfter(block.id, 'paragraph', { text: after });
+      if (created) {
+        focusBlock(created.id);
+      }
+      return;
+    }
+
+    if (e.key === 'Backspace' && getBlockText(block) === '') {
+      e.preventDefault();
+      await deleteBlockById(block.id, true);
+    }
+  };
+
+  const handleAddBottomBlock = async () => {
+    const created = await insertBlockAfter(null, 'paragraph', { text: '' });
+    if (created) {
+      focusBlock(created.id);
+    }
+  };
+
+  return (
+    <div
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setPageDropActive(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setPageDropActive(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          e.preventDefault();
+          setPageDropActive(false);
+          void handlePageLevelFileDrop(e.dataTransfer.files);
+        }
+      }}
+      className="relative mx-auto flex min-h-full w-full max-w-4xl flex-col px-6 py-8 sm:px-12"
+    >
+      <input
+        ref={slashFileInputRef}
+        type="file"
+        className="hidden"
+        onChange={(e) => {
+          const chosen = e.target.files?.[0];
+          e.target.value = '';
+          if (chosen) {
+            void handleSlashFileChosen(chosen);
+          } else {
+            pendingFileSlashRef.current = null;
+          }
+        }}
+      />
+
+      {pageDropActive && (
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-neutral-900/10 backdrop-blur-[1px]">
+          <div className="rounded-xl border-2 border-dashed border-neutral-500 bg-white px-8 py-6 text-sm font-medium text-neutral-800 shadow-lg">
+            Drop files anywhere to upload to this page
+          </div>
+        </div>
+      )}
+
+      {/* Top breadcrumbs + actions */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500">
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {breadcrumbs.map((ancestor) => (
+            <span key={ancestor.id} className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onSelectPage(ancestor.id)}
+                className="truncate rounded px-1 py-0.5 hover:bg-neutral-100 hover:text-neutral-900"
+              >
+                {ancestor.icon ? `${ancestor.icon} ` : ''}
+                {ancestor.title}
+              </button>
+              <span className="text-neutral-300">/</span>
+            </span>
+          ))}
+          <span className="truncate font-medium text-neutral-700">
+            {page.icon ? `${page.icon} ` : ''}
+            {page.title || 'Untitled'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {saveStatus === 'saving' && (
+            <span className="text-[11px] text-neutral-400">Saving…</span>
+          )}
+          {saveStatus === 'saved' && (
+            <span className="text-[11px] text-neutral-400">Saved</span>
+          )}
+          <button
+            type="button"
+            onClick={() => void toggleTemplateFlag()}
+            className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+              page.is_template
+                ? 'border-neutral-900 bg-neutral-900 text-white'
+                : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100'
+            }`}
+          >
+            {page.is_template ? 'Template ✓' : 'Save as Template'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void onCreateSubPage(page.id)}
+            className="rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+          >
+            + Sub-page
+          </button>
+          {confirmDeletePage ? (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void onDeletePage(page.id)}
+                className="rounded bg-red-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-red-700"
+              >
+                Confirm delete
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeletePage(false)}
+                className="rounded border border-neutral-200 bg-white px-2 py-1 text-xs text-neutral-600 hover:bg-neutral-100"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDeletePage(true)}
+              className="rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-red-600 hover:border-red-200 hover:bg-red-50"
+            >
+              Delete
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Page icon + title */}
+      <div className="mb-6 flex items-center gap-3 border-b border-neutral-100 pb-4">
+        <input
+          type="text"
+          value={page.icon ?? ''}
+          onChange={(e) => schedulePageMetaSave({ icon: e.target.value || null })}
+          placeholder="📄"
+          aria-label="Page icon"
+          maxLength={8}
+          className="h-11 w-11 shrink-0 rounded-lg border border-transparent bg-neutral-50 text-center text-2xl outline-none hover:border-neutral-200 focus:border-neutral-300 focus:bg-white"
+        />
+        <input
+          type="text"
+          value={page.title}
+          onChange={(e) => schedulePageMetaSave({ title: e.target.value })}
+          placeholder="Untitled"
+          aria-label="Page title"
+          className="min-w-0 flex-1 bg-transparent text-3xl font-bold tracking-tight text-neutral-900 outline-none placeholder:text-neutral-300"
+        />
+      </div>
+
+      {errorBanner && (
+        <div className="mb-4 flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <span>{errorBanner}</span>
+          <button
+            type="button"
+            onClick={() => setErrorBanner(null)}
+            className="ml-2 font-medium underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {uploadingBanner && (
+        <div className="mb-4 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600">
+          {uploadingBanner}
+        </div>
+      )}
+
+      {/* Blocks */}
+      <div className="space-y-1.5">
+        {blocks.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => void handleAddBottomBlock()}
+            className="w-full rounded-lg border border-dashed border-neutral-200 py-8 text-center text-sm text-neutral-400 transition-colors hover:border-neutral-300 hover:bg-neutral-50/50 hover:text-neutral-600"
+          >
+            Click to start writing, or type &lsquo;/&rsquo; for commands…
+          </button>
+        ) : (
+          blocks.map((block, index) => {
+            const isSlashOpen = slashState?.blockId === block.id;
+            const isTemplatePickerOpen = templatePicker?.blockId === block.id;
+
+            return (
+              <div key={block.id} className="group relative flex items-start gap-1.5">
+                {/* Reorder & delete controls */}
+                <div className="mt-1 flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                  <button
+                    type="button"
+                    disabled={index === 0}
+                    onClick={() => void moveBlock(block.id, -1)}
+                    title="Move block up"
+                    aria-label="Move block up"
+                    className="rounded px-1 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-100 hover:text-neutral-800 disabled:opacity-25"
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    disabled={index === blocks.length - 1}
+                    onClick={() => void moveBlock(block.id, 1)}
+                    title="Move block down"
+                    aria-label="Move block down"
+                    className="rounded px-1 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-100 hover:text-neutral-800 disabled:opacity-25"
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void deleteBlockById(block.id, false)}
+                    title="Delete block"
+                    aria-label="Delete block"
+                    className="rounded px-1 py-0.5 text-[11px] text-neutral-400 hover:bg-red-50 hover:text-red-600"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                {/* Block content */}
+                <div className="relative min-w-0 flex-1">
+                  {block.type === 'paragraph' && (
+                    <AutoResizeTextarea
+                      textareaRef={(el) => {
+                        if (el) blockInputRefs.current.set(block.id, el);
+                        else blockInputRefs.current.delete(block.id);
+                      }}
+                      value={getBlockText(block)}
+                      onChange={(e) =>
+                        handleTextChange(block, e.target.value, e.target.selectionStart)
+                      }
+                      onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                      onFocus={() => onActiveBlockChange(block.id)}
+                      onBlur={() => onActiveBlockChange(null)}
+                      placeholder="Type '/' for commands…"
+                      className="py-1 text-sm leading-relaxed text-neutral-800 placeholder:text-neutral-300"
+                    />
+                  )}
+
+                  {block.type === 'heading_1' && (
+                    <AutoResizeTextarea
+                      textareaRef={(el) => {
+                        if (el) blockInputRefs.current.set(block.id, el);
+                        else blockInputRefs.current.delete(block.id);
+                      }}
+                      value={getBlockText(block)}
+                      onChange={(e) =>
+                        handleTextChange(block, e.target.value, e.target.selectionStart)
+                      }
+                      onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                      onFocus={() => onActiveBlockChange(block.id)}
+                      onBlur={() => onActiveBlockChange(null)}
+                      placeholder="Heading 1"
+                      className="pt-2 pb-1 text-2xl font-bold tracking-tight text-neutral-900 placeholder:text-neutral-300"
+                    />
+                  )}
+
+                  {block.type === 'heading_2' && (
+                    <AutoResizeTextarea
+                      textareaRef={(el) => {
+                        if (el) blockInputRefs.current.set(block.id, el);
+                        else blockInputRefs.current.delete(block.id);
+                      }}
+                      value={getBlockText(block)}
+                      onChange={(e) =>
+                        handleTextChange(block, e.target.value, e.target.selectionStart)
+                      }
+                      onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                      onFocus={() => onActiveBlockChange(block.id)}
+                      onBlur={() => onActiveBlockChange(null)}
+                      placeholder="Heading 2"
+                      className="pt-1.5 pb-0.5 text-xl font-semibold tracking-tight text-neutral-900 placeholder:text-neutral-300"
+                    />
+                  )}
+
+                  {block.type === 'heading_3' && (
+                    <AutoResizeTextarea
+                      textareaRef={(el) => {
+                        if (el) blockInputRefs.current.set(block.id, el);
+                        else blockInputRefs.current.delete(block.id);
+                      }}
+                      value={getBlockText(block)}
+                      onChange={(e) =>
+                        handleTextChange(block, e.target.value, e.target.selectionStart)
+                      }
+                      onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                      onFocus={() => onActiveBlockChange(block.id)}
+                      onBlur={() => onActiveBlockChange(null)}
+                      placeholder="Heading 3"
+                      className="pt-1 pb-0.5 text-lg font-medium text-neutral-900 placeholder:text-neutral-300"
+                    />
+                  )}
+
+                  {block.type === 'bullet_list' && (
+                    <div className="flex items-start gap-2 py-0.5">
+                      <span className="mt-1 select-none text-sm font-bold text-neutral-400">•</span>
+                      <AutoResizeTextarea
+                        textareaRef={(el) => {
+                          if (el) blockInputRefs.current.set(block.id, el);
+                          else blockInputRefs.current.delete(block.id);
+                        }}
+                        value={getBlockText(block)}
+                        onChange={(e) =>
+                          handleTextChange(block, e.target.value, e.target.selectionStart)
+                        }
+                        onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onFocus={() => onActiveBlockChange(block.id)}
+                        onBlur={() => onActiveBlockChange(null)}
+                        placeholder="List item"
+                        className="text-sm leading-relaxed text-neutral-800 placeholder:text-neutral-300"
+                      />
+                    </div>
+                  )}
+
+                  {block.type === 'numbered_list' && (
+                    <div className="flex items-start gap-2 py-0.5">
+                      <span className="mt-1 min-w-[1.25rem] select-none text-right text-xs font-medium text-neutral-400">
+                        {numberedIndices.get(block.id) ?? 1}.
+                      </span>
+                      <AutoResizeTextarea
+                        textareaRef={(el) => {
+                          if (el) blockInputRefs.current.set(block.id, el);
+                          else blockInputRefs.current.delete(block.id);
+                        }}
+                        value={getBlockText(block)}
+                        onChange={(e) =>
+                          handleTextChange(block, e.target.value, e.target.selectionStart)
+                        }
+                        onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onFocus={() => onActiveBlockChange(block.id)}
+                        onBlur={() => onActiveBlockChange(null)}
+                        placeholder="List item"
+                        className="text-sm leading-relaxed text-neutral-800 placeholder:text-neutral-300"
+                      />
+                    </div>
+                  )}
+
+                  {block.type === 'todo' && (
+                    <div className="flex items-start gap-2 py-0.5">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(block.content?.checked)}
+                        onChange={(e) =>
+                          updateBlockContentDebounced(
+                            block.id,
+                            { ...block.content, checked: e.target.checked },
+                            true
+                          )
+                        }
+                        aria-label="Toggle to-do"
+                        className="mt-1.5 h-4 w-4 rounded border-neutral-300 accent-neutral-900"
+                      />
+                      <AutoResizeTextarea
+                        textareaRef={(el) => {
+                          if (el) blockInputRefs.current.set(block.id, el);
+                          else blockInputRefs.current.delete(block.id);
+                        }}
+                        value={getBlockText(block)}
+                        onChange={(e) =>
+                          handleTextChange(block, e.target.value, e.target.selectionStart)
+                        }
+                        onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onFocus={() => onActiveBlockChange(block.id)}
+                        onBlur={() => onActiveBlockChange(null)}
+                        placeholder="To-do"
+                        className={`text-sm leading-relaxed placeholder:text-neutral-300 ${
+                          block.content?.checked
+                            ? 'text-neutral-400 line-through'
+                            : 'text-neutral-800'
+                        }`}
+                      />
+                    </div>
+                  )}
+
+                  {block.type === 'toggle' && (
+                    <div className="rounded-md border border-transparent py-1 hover:border-neutral-100">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateBlockContentDebounced(
+                              block.id,
+                              { ...block.content, open: !block.content?.open },
+                              true
+                            )
+                          }
+                          aria-label="Toggle details"
+                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-xs text-neutral-500 hover:bg-neutral-100"
+                        >
+                          {block.content?.open ? '▾' : '▸'}
+                        </button>
+                        <input
+                          ref={(el) => {
+                            if (el) blockInputRefs.current.set(block.id, el);
+                            else blockInputRefs.current.delete(block.id);
+                          }}
+                          type="text"
+                          value={typeof block.content?.title === 'string' ? block.content.title : ''}
+                          onChange={(e) =>
+                            updateBlockContentDebounced(block.id, {
+                              ...block.content,
+                              title: e.target.value,
+                            })
+                          }
+                          onKeyDown={(e) => {
+                            if (
+                              e.key === 'Backspace' &&
+                              !block.content?.title &&
+                              !block.content?.body
+                            ) {
+                              e.preventDefault();
+                              void deleteBlockById(block.id, true);
+                            }
+                          }}
+                          onFocus={() => onActiveBlockChange(block.id)}
+                          onBlur={() => onActiveBlockChange(null)}
+                          placeholder="Toggle heading"
+                          className="min-w-0 flex-1 bg-transparent text-sm font-medium text-neutral-900 outline-none placeholder:text-neutral-300"
+                        />
+                      </div>
+                      {Boolean(block.content?.open) && (
+                        <div className="mt-1 pl-7">
+                          <AutoResizeTextarea
+                            value={typeof block.content?.body === 'string' ? block.content.body : ''}
+                            onChange={(e) =>
+                              updateBlockContentDebounced(block.id, {
+                                ...block.content,
+                                body: e.target.value,
+                              })
+                            }
+                            onFocus={() => onActiveBlockChange(block.id)}
+                            onBlur={() => onActiveBlockChange(null)}
+                            placeholder="Toggle body…"
+                            className="text-sm text-neutral-700 placeholder:text-neutral-300"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {block.type === 'quote' && (
+                    <div className="my-1 border-l-2 border-neutral-300 pl-3">
+                      <AutoResizeTextarea
+                        textareaRef={(el) => {
+                          if (el) blockInputRefs.current.set(block.id, el);
+                          else blockInputRefs.current.delete(block.id);
+                        }}
+                        value={getBlockText(block)}
+                        onChange={(e) =>
+                          handleTextChange(block, e.target.value, e.target.selectionStart)
+                        }
+                        onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onFocus={() => onActiveBlockChange(block.id)}
+                        onBlur={() => onActiveBlockChange(null)}
+                        placeholder="Quote…"
+                        className="py-0.5 text-sm italic text-neutral-700 placeholder:text-neutral-300"
+                      />
+                    </div>
+                  )}
+
+                  {block.type === 'callout' && (
+                    <div className="my-1 flex items-start gap-2.5 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5">
+                      <input
+                        type="text"
+                        value={typeof block.content?.icon === 'string' ? block.content.icon : '💡'}
+                        onChange={(e) =>
+                          updateBlockContentDebounced(block.id, {
+                            ...block.content,
+                            icon: e.target.value,
+                          })
+                        }
+                        maxLength={4}
+                        aria-label="Callout icon"
+                        className="w-7 shrink-0 rounded bg-transparent text-center text-base outline-none focus:bg-white"
+                      />
+                      <AutoResizeTextarea
+                        textareaRef={(el) => {
+                          if (el) blockInputRefs.current.set(block.id, el);
+                          else blockInputRefs.current.delete(block.id);
+                        }}
+                        value={getBlockText(block)}
+                        onChange={(e) =>
+                          handleTextChange(block, e.target.value, e.target.selectionStart)
+                        }
+                        onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onFocus={() => onActiveBlockChange(block.id)}
+                        onBlur={() => onActiveBlockChange(null)}
+                        placeholder="Callout text…"
+                        className="text-sm text-neutral-800 placeholder:text-neutral-400"
+                      />
+                    </div>
+                  )}
+
+                  {block.type === 'code' && (
+                    <div className="my-1 rounded-lg border border-neutral-800 bg-neutral-900 p-3 text-neutral-100">
+                      <div className="mb-1.5 flex items-center justify-between">
+                        <span className="text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+                          Code
+                        </span>
+                        <input
+                          type="text"
+                          value={
+                            typeof block.content?.language === 'string'
+                              ? block.content.language
+                              : 'plaintext'
+                          }
+                          onChange={(e) =>
+                            updateBlockContentDebounced(block.id, {
+                              ...block.content,
+                              language: e.target.value,
+                            })
+                          }
+                          aria-label="Code language"
+                          className="w-28 rounded bg-neutral-800 px-2 py-0.5 text-right font-mono text-[11px] text-neutral-300 outline-none focus:ring-1 focus:ring-neutral-600"
+                        />
+                      </div>
+                      <AutoResizeTextarea
+                        textareaRef={(el) => {
+                          if (el) blockInputRefs.current.set(block.id, el);
+                          else blockInputRefs.current.delete(block.id);
+                        }}
+                        value={getBlockText(block)}
+                        onChange={(e) =>
+                          updateBlockContentDebounced(block.id, {
+                            ...block.content,
+                            text: e.target.value,
+                          })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Backspace' && getBlockText(block) === '') {
+                            e.preventDefault();
+                            void deleteBlockById(block.id, true);
+                          }
+                        }}
+                        onFocus={() => onActiveBlockChange(block.id)}
+                        onBlur={() => onActiveBlockChange(null)}
+                        placeholder="// Write code…"
+                        className="font-mono text-xs leading-relaxed text-neutral-100 placeholder:text-neutral-500"
+                      />
+                    </div>
+                  )}
+
+                  {block.type === 'divider' && (
+                    <div className="py-3">
+                      <hr className="border-neutral-200" />
+                    </div>
+                  )}
+
+                  {block.type === 'child_page' && (() => {
+                    const childId =
+                      typeof block.content?.child_page_id === 'string'
+                        ? block.content.child_page_id
+                        : '';
+                    const childPage = childId ? pageMap.get(childId) : undefined;
+                    return (
+                      <button
+                        type="button"
+                        disabled={!childPage}
+                        onClick={() => childPage && onSelectPage(childPage.id)}
+                        className="my-1 flex w-full items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50/70 px-3 py-2 text-left text-sm font-medium text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+                      >
+                        <span>{childPage?.icon || '📄'}</span>
+                        <span className="truncate underline decoration-neutral-300 underline-offset-2">
+                          {childPage ? childPage.title : 'Linked sub-page unavailable'}
+                        </span>
+                      </button>
+                    );
+                  })()}
+
+                  {block.type === 'reminder' && (() => {
+                    const reminder: ReminderContent = {
+                      title: typeof block.content?.title === 'string' ? block.content.title : '',
+                      due_at:
+                        typeof block.content?.due_at === 'string' ? block.content.due_at : null,
+                      completed: Boolean(block.content?.completed),
+                      note: typeof block.content?.note === 'string' ? block.content.note : '',
+                    };
+                    const isOverdue =
+                      !reminder.completed &&
+                      Boolean(reminder.due_at) &&
+                      Date.parse(reminder.due_at as string) < Date.now();
+
+                    return (
+                      <div className="my-1 rounded-lg border border-neutral-200 bg-neutral-50/70 p-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={reminder.completed}
+                            onChange={(e) =>
+                              updateBlockContentDebounced(
+                                block.id,
+                                { ...reminder, completed: e.target.checked },
+                                true
+                              )
+                            }
+                            aria-label="Reminder completed"
+                            className="h-4 w-4 rounded border-neutral-300 accent-neutral-900"
+                          />
+                          <input
+                            type="text"
+                            value={reminder.title}
+                            onChange={(e) =>
+                              updateBlockContentDebounced(block.id, {
+                                ...reminder,
+                                title: e.target.value,
+                              })
+                            }
+                            onFocus={() => onActiveBlockChange(block.id)}
+                            onBlur={() => onActiveBlockChange(null)}
+                            placeholder="Reminder title…"
+                            className={`min-w-[10rem] flex-1 bg-transparent text-sm font-medium outline-none ${
+                              reminder.completed
+                                ? 'text-neutral-400 line-through'
+                                : 'text-neutral-900'
+                            }`}
+                          />
+                          <input
+                            type="datetime-local"
+                            value={toDatetimeLocalValue(reminder.due_at)}
+                            onChange={(e) =>
+                              updateBlockContentDebounced(
+                                block.id,
+                                { ...reminder, due_at: fromDatetimeLocalValue(e.target.value) },
+                                true
+                              )
+                            }
+                            aria-label="Reminder due date and time"
+                            className={`rounded border bg-white px-2 py-1 text-xs outline-none ${
+                              isOverdue
+                                ? 'border-red-300 text-red-700'
+                                : 'border-neutral-200 text-neutral-700'
+                            }`}
+                          />
+                        </div>
+                        <input
+                          type="text"
+                          value={reminder.note ?? ''}
+                          onChange={(e) =>
+                            updateBlockContentDebounced(block.id, {
+                              ...reminder,
+                              note: e.target.value,
+                            })
+                          }
+                          onFocus={() => onActiveBlockChange(block.id)}
+                          onBlur={() => onActiveBlockChange(null)}
+                          placeholder="Add an optional note…"
+                          className="mt-2 w-full rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs text-neutral-700 outline-none focus:border-neutral-400"
+                        />
+                      </div>
+                    );
+                  })()}
+
+                  {block.type === 'kanban' && (
+                    <div className="my-1.5">
+                      <KanbanBlock
+                        content={block.content}
+                        onChange={(updatedKanban: KanbanContent) =>
+                          updateBlockContentDebounced(
+                            block.id,
+                            updatedKanban as unknown as Record<string, unknown>
+                          )
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {block.type === 'file' && (() => {
+                    const fileId =
+                      typeof block.content?.file_id === 'string' ? block.content.file_id : null;
+                    const linkedFile = fileId ? fileMap.get(fileId) ?? null : null;
+
+                    return (
+                      <div className="my-1.5">
+                        <FileBlock
+                          blockId={block.id}
+                          pageId={page.id}
+                          fileId={fileId}
+                          fileRecord={linkedFile}
+                          onFileLinked={(uploaded) => {
+                            commitFiles([
+                              uploaded,
+                              ...filesRef.current.filter((f) => f.id !== uploaded.id),
+                            ]);
+                            updateBlockContentDebounced(block.id, { file_id: uploaded.id }, true);
+                          }}
+                          onFileUpdated={(updated) => {
+                            commitFiles(
+                              filesRef.current.map((f) => (f.id === updated.id ? updated : f))
+                            );
+                          }}
+                          onFileDeleted={(deletedFileId) => {
+                            commitFiles(
+                              filesRef.current.filter((f) => f.id !== deletedFileId)
+                            );
+                            updateBlockContentDebounced(block.id, { file_id: null }, true);
+                          }}
+                        />
+                      </div>
+                    );
+                  })()}
+
+                  {isSlashOpen && slashState && (
+                    <SlashMenu
+                      query={slashState.query}
+                      selectedIndex={slashState.selectedIndex}
+                      onHighlight={(idx) =>
+                        setSlashState((prev) => (prev ? { ...prev, selectedIndex: idx } : null))
+                      }
+                      onSelect={(item) => void executeSlashCommand(item)}
+                      onClose={() => setSlashState(null)}
+                    />
+                  )}
+
+                  {isTemplatePickerOpen && (
+                    <div className="mt-1.5 rounded-lg border border-neutral-200 bg-white p-3 shadow-md">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="text-xs font-semibold text-neutral-800">
+                          Insert from template
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTemplatePicker(null)}
+                          className="text-xs text-neutral-400 hover:text-neutral-700"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      {templates.length === 0 ? (
+                        <p className="text-xs text-neutral-400">
+                          No templates yet. Mark any page with &ldquo;Save as Template&rdquo; first.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {templates.map((tpl) => (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => void handleApplyTemplateInline(tpl.id)}
+                              className="rounded-md border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-800 hover:bg-neutral-100"
+                            >
+                              {tpl.icon ? `${tpl.icon} ` : ''}
+                              {tpl.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Bottom add block prompt */}
+      <div className="mt-6 flex items-center gap-3 pb-16">
+        <button
+          type="button"
+          onClick={() => void handleAddBottomBlock()}
+          className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900"
+        >
+          + Add block
+        </button>
+        <span className="text-xs text-neutral-400">Type &lsquo;/&rsquo; for commands…</span>
+      </div>
+    </div>
+  );
+}
