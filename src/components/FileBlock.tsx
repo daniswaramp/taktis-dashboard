@@ -218,9 +218,10 @@ interface FileBlockProps {
   pageId: string;
   fileId: string | null;
   fileRecord: FileRecord | null;
-  onFileLinked: (file: FileRecord) => void;
+  onFileLinked: (file: FileRecord) => Promise<void> | void;
   onFileUpdated: (file: FileRecord) => void;
   onFileDeleted: (fileId: string) => void;
+  onOldFileRemoved?: (oldFileId: string) => void;
 }
 
 export function FileBlock({
@@ -231,6 +232,7 @@ export function FileBlock({
   onFileLinked,
   onFileUpdated,
   onFileDeleted,
+  onOldFileRemoved,
 }: FileBlockProps) {
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
@@ -246,7 +248,7 @@ export function FileBlock({
     setError(null);
     try {
       const uploaded = await uploadFileViaSignedUrl(file, { pageId, blockId });
-      onFileLinked(uploaded);
+      await onFileLinked(uploaded);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -263,9 +265,7 @@ export function FileBlock({
         const formData = new FormData();
         formData.append('file', newFile);
         formData.append('name', newFile.name);
-        if (newFile.type) {
-          formData.append('mime_type', newFile.type);
-        }
+        formData.append('mime_type', newFile.type || 'application/octet-stream');
         const res = await fetch(`/api/v1/files/${fileRecord.id}`, {
           method: 'PATCH',
           body: formData,
@@ -277,8 +277,17 @@ export function FileBlock({
         onFileUpdated(data.file);
       } else {
         const uploaded = await uploadFileViaSignedUrl(newFile, { pageId, blockId });
-        onFileLinked(uploaded);
-        await fetch(`/api/v1/files/${fileRecord.id}`, { method: 'DELETE' });
+        await onFileLinked(uploaded);
+        const delRes = await fetch(`/api/v1/files/${fileRecord.id}`, { method: 'DELETE' });
+        if (!delRes.ok) {
+          throw new Error(
+            await readErrorMessage(
+              delRes,
+              'New file linked, but failed to delete previous file'
+            )
+          );
+        }
+        onOldFileRemoved?.(fileRecord.id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to replace file');

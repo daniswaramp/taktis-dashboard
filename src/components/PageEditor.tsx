@@ -194,6 +194,8 @@ export function PageEditor({
   const pageRef = useRef(page);
   pageRef.current = page;
 
+  const mountedPageIdRef = useRef<string | null>(page.id);
+  const metaSaveSeqRef = useRef(0);
   const blockTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const pendingBlockPatchesRef = useRef<Map<string, Record<string, unknown>>>(new Map());
   const metaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -206,6 +208,7 @@ export function PageEditor({
 
   // Flush pending debounced edits and clean up timers when switching pages or unmounting.
   useEffect(() => {
+    mountedPageIdRef.current = page.id;
     setSlashState(null);
     setTemplatePicker(null);
     setConfirmDeletePage(false);
@@ -214,6 +217,7 @@ export function PageEditor({
     const timers = blockTimersRef.current;
     const pendingBlocks = pendingBlockPatchesRef.current;
     return () => {
+      mountedPageIdRef.current = null;
       for (const [blockId, timer] of timers.entries()) {
         clearTimeout(timer);
         const content = pendingBlocks.get(blockId);
@@ -303,6 +307,7 @@ export function PageEditor({
     }
 
     const targetPageId = page.id;
+    const seq = ++metaSaveSeqRef.current;
     pendingMetaPatchRef.current = {
       pageId: targetPageId,
       title: updatedLocal.title,
@@ -324,44 +329,72 @@ export function PageEditor({
           throw new Error('Failed to save page title');
         }
         const data = (await res.json()) as { page: Page };
-        if (pageRef.current.id === targetPageId) {
+        if (
+          mountedPageIdRef.current === targetPageId &&
+          !metaTimerRef.current &&
+          seq === metaSaveSeqRef.current
+        ) {
           onPageMetaUpdated(data.page);
+          setSaveStatus('saved');
         }
-        setSaveStatus('saved');
       } catch (err) {
-        setErrorBanner(err instanceof Error ? err.message : 'Failed to update page');
-        setSaveStatus('idle');
+        if (mountedPageIdRef.current === targetPageId) {
+          setErrorBanner(err instanceof Error ? err.message : 'Failed to update page');
+          setSaveStatus('idle');
+        }
       } finally {
-        onDirtyPageMetaChange(false);
+        if (
+          mountedPageIdRef.current === targetPageId &&
+          !metaTimerRef.current &&
+          seq === metaSaveSeqRef.current
+        ) {
+          onDirtyPageMetaChange(false);
+        }
       }
     }, 400);
   };
 
   const toggleTemplateFlag = async () => {
+    const targetPageId = page.id;
+    const nextIsTemplate = !page.is_template;
     setSaveStatus('saving');
     try {
-      const res = await fetch(`/api/v1/pages/${page.id}`, {
+      const res = await fetch(`/api/v1/pages/${targetPageId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ is_template: !page.is_template }),
+        body: JSON.stringify({ is_template: nextIsTemplate }),
       });
       if (!res.ok) {
         throw new Error('Failed to update template status');
       }
       const data = (await res.json()) as { page: Page };
+      if (mountedPageIdRef.current !== targetPageId) return;
       onPageMetaUpdated(data.page);
       onPagesRefresh();
       setSaveStatus('saved');
     } catch (err) {
+      if (mountedPageIdRef.current !== targetPageId) return;
       setErrorBanner(err instanceof Error ? err.message : 'Failed to update template flag');
       setSaveStatus('idle');
     }
   };
 
+  const cancelPendingBlockSave = (blockId: string) => {
+    const timer = blockTimersRef.current.get(blockId);
+    if (timer) {
+      clearTimeout(timer);
+      blockTimersRef.current.delete(blockId);
+    }
+    pendingBlockPatchesRef.current.delete(blockId);
+    onDirtyBlockChange(blockId, false);
+  };
+
   const persistBlockPatch = async (
     blockId: string,
-    patch: { type?: BlockType; content: Record<string, unknown> }
+    patch: { type?: BlockType; content: Record<string, unknown> },
+    opts: { rethrow?: boolean } = {}
   ) => {
+    const targetPageId = page.id;
     setSaveStatus('saving');
     onDirtyBlockChange(blockId, true);
     try {
@@ -373,12 +406,17 @@ export function PageEditor({
       if (!res.ok) {
         throw new Error('Failed to save block');
       }
+      if (mountedPageIdRef.current !== targetPageId) return;
       setSaveStatus('saved');
     } catch (err) {
+      if (opts.rethrow) {
+        throw err;
+      }
+      if (mountedPageIdRef.current !== targetPageId) return;
       setErrorBanner(err instanceof Error ? err.message : 'Failed to save block');
       setSaveStatus('idle');
     } finally {
-      if (!blockTimersRef.current.has(blockId)) {
+      if (mountedPageIdRef.current === targetPageId && !blockTimersRef.current.has(blockId)) {
         onDirtyBlockChange(blockId, false);
       }
     }
@@ -432,6 +470,7 @@ export function PageEditor({
     type: BlockType,
     content?: Record<string, unknown>
   ): Promise<Block | null> => {
+    const targetPageId = page.id;
     const current = blocksRef.current;
     const afterIdx = afterBlockId ? current.findIndex((b) => b.id === afterBlockId) : current.length - 1;
     let position: number | undefined;
@@ -442,7 +481,7 @@ export function PageEditor({
     }
 
     try {
-      const res = await fetch(`/api/v1/pages/${page.id}/blocks`, {
+      const res = await fetch(`/api/v1/pages/${targetPageId}/blocks`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -457,6 +496,7 @@ export function PageEditor({
       const data = (await res.json()) as { blocks: Block[] };
       const created = data.blocks[0];
       if (!created) return null;
+      if (mountedPageIdRef.current !== targetPageId) return null;
 
       const updated = [...blocksRef.current, created].sort((a, b) => a.position - b.position);
       commitBlocks(updated);
@@ -465,23 +505,20 @@ export function PageEditor({
       }
       return created;
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Failed to create block');
+      if (mountedPageIdRef.current === targetPageId) {
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to create block');
+      }
       return null;
     }
   };
 
   const deleteBlockById = async (blockId: string, focusPrevious = false) => {
+    const targetPageId = page.id;
     const current = blocksRef.current;
     const idx = current.findIndex((b) => b.id === blockId);
     const prevBlock = idx > 0 ? current[idx - 1] : null;
 
-    const timer = blockTimersRef.current.get(blockId);
-    if (timer) {
-      clearTimeout(timer);
-      blockTimersRef.current.delete(blockId);
-    }
-    pendingBlockPatchesRef.current.delete(blockId);
-    onDirtyBlockChange(blockId, false);
+    cancelPendingBlockSave(blockId);
 
     commitBlocks(current.filter((b) => b.id !== blockId));
     if (focusPrevious && prevBlock) {
@@ -494,12 +531,14 @@ export function PageEditor({
         throw new Error('Failed to delete block');
       }
     } catch (err) {
+      if (mountedPageIdRef.current !== targetPageId) return;
       setErrorBanner(err instanceof Error ? err.message : 'Failed to delete block');
       await onReloadPage();
     }
   };
 
   const moveBlock = async (blockId: string, direction: -1 | 1) => {
+    const targetPageId = page.id;
     const current = blocksRef.current;
     const idx = current.findIndex((b) => b.id === blockId);
     const targetIdx = idx + direction;
@@ -511,7 +550,7 @@ export function PageEditor({
     commitBlocks(reordered);
 
     try {
-      const res = await fetch(`/api/v1/pages/${page.id}/blocks/reorder`, {
+      const res = await fetch(`/api/v1/pages/${targetPageId}/blocks/reorder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ordered_block_ids: reordered.map((b) => b.id) }),
@@ -520,8 +559,10 @@ export function PageEditor({
         throw new Error('Failed to reorder blocks');
       }
       const data = (await res.json()) as { blocks: Block[] };
+      if (mountedPageIdRef.current !== targetPageId) return;
       commitBlocks(data.blocks);
     } catch (err) {
+      if (mountedPageIdRef.current !== targetPageId) return;
       setErrorBanner(err instanceof Error ? err.message : 'Failed to reorder blocks');
       await onReloadPage();
     }
@@ -532,12 +573,8 @@ export function PageEditor({
     nextType: BlockType,
     nextContent: Record<string, unknown>
   ) => {
-    const timer = blockTimersRef.current.get(blockId);
-    if (timer) {
-      clearTimeout(timer);
-      blockTimersRef.current.delete(blockId);
-    }
-    pendingBlockPatchesRef.current.delete(blockId);
+    const targetPageId = page.id;
+    cancelPendingBlockSave(blockId);
 
     commitBlocks(
       blocksRef.current.map((b) =>
@@ -545,6 +582,7 @@ export function PageEditor({
       )
     );
     await persistBlockPatch(blockId, { type: nextType, content: nextContent });
+    if (mountedPageIdRef.current !== targetPageId) return;
     if (TEXT_SPLIT_TYPES.has(nextType) || nextType === 'code' || nextType === 'toggle') {
       focusBlock(blockId);
     }
@@ -591,6 +629,8 @@ export function PageEditor({
     if (item.action === 'template') {
       if (!isEmptyAfterStrip) {
         updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
+      } else {
+        cancelPendingBlockSave(blockId);
       }
       setTemplatePicker({ blockId, deleteTriggerBlock: isEmptyAfterStrip });
       return;
@@ -629,28 +669,40 @@ export function PageEditor({
 
   const handleApplyTemplateInline = async (templateId: string) => {
     if (!templatePicker) return;
+    const targetPageId = page.id;
     const { blockId, deleteTriggerBlock } = templatePicker;
     setTemplatePicker(null);
+
+    if (deleteTriggerBlock) {
+      cancelPendingBlockSave(blockId);
+    }
 
     try {
       const res = await fetch(`/api/v1/templates/${templateId}/apply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ page_id: page.id }),
+        body: JSON.stringify({ page_id: targetPageId }),
       });
       if (!res.ok) {
         throw new Error('Failed to apply template');
       }
       if (deleteTriggerBlock) {
-        await fetch(`/api/v1/blocks/${blockId}`, { method: 'DELETE' });
+        cancelPendingBlockSave(blockId);
+        const delRes = await fetch(`/api/v1/blocks/${blockId}`, { method: 'DELETE' });
+        if (!delRes.ok && delRes.status !== 404) {
+          throw new Error('Failed to remove slash trigger block');
+        }
       }
+      if (mountedPageIdRef.current !== targetPageId) return;
       await onReloadPage();
     } catch (err) {
+      if (mountedPageIdRef.current !== targetPageId) return;
       setErrorBanner(err instanceof Error ? err.message : 'Failed to apply template');
     }
   };
 
   const handleSlashFileChosen = async (chosenFile: File) => {
+    const targetPageId = page.id;
     const pending = pendingFileSlashRef.current;
     pendingFileSlashRef.current = null;
     if (!pending) return;
@@ -666,26 +718,33 @@ export function PageEditor({
         if (!created) return;
         targetBlockId = created.id;
       }
+      if (mountedPageIdRef.current !== targetPageId) return;
 
       const uploaded = await uploadFileViaSignedUrl(chosenFile, {
-        pageId: page.id,
+        pageId: targetPageId,
         blockId: targetBlockId,
       });
+      if (mountedPageIdRef.current !== targetPageId) return;
       commitFiles([uploaded, ...filesRef.current]);
       await persistBlockPatch(targetBlockId, { content: { file_id: uploaded.id } });
+      if (mountedPageIdRef.current !== targetPageId) return;
       commitBlocks(
         blocksRef.current.map((b) =>
           b.id === targetBlockId ? { ...b, type: 'file', content: { file_id: uploaded.id } } : b
         )
       );
     } catch (err) {
+      if (mountedPageIdRef.current !== targetPageId) return;
       setErrorBanner(err instanceof Error ? err.message : 'File upload failed');
     } finally {
-      setUploadingBanner(null);
+      if (mountedPageIdRef.current === targetPageId) {
+        setUploadingBanner(null);
+      }
     }
   };
 
   const handlePageLevelFileDrop = async (fileList: FileList) => {
+    const targetPageId = page.id;
     const droppedFiles = Array.from(fileList);
     if (droppedFiles.length === 0) return;
 
@@ -693,14 +752,17 @@ export function PageEditor({
     setErrorBanner(null);
     try {
       for (const file of droppedFiles) {
+        if (mountedPageIdRef.current !== targetPageId) return;
         const created = await insertBlockAfter(null, 'file', { file_id: null });
-        if (!created) continue;
+        if (!created || mountedPageIdRef.current !== targetPageId) return;
         const uploaded = await uploadFileViaSignedUrl(file, {
-          pageId: page.id,
+          pageId: targetPageId,
           blockId: created.id,
         });
+        if (mountedPageIdRef.current !== targetPageId) return;
         commitFiles([uploaded, ...filesRef.current]);
         await persistBlockPatch(created.id, { content: { file_id: uploaded.id } });
+        if (mountedPageIdRef.current !== targetPageId) return;
         commitBlocks(
           blocksRef.current.map((b) =>
             b.id === created.id ? { ...b, content: { file_id: uploaded.id } } : b
@@ -708,9 +770,12 @@ export function PageEditor({
         );
       }
     } catch (err) {
+      if (mountedPageIdRef.current !== targetPageId) return;
       setErrorBanner(err instanceof Error ? err.message : 'Drop upload failed');
     } finally {
-      setUploadingBanner(null);
+      if (mountedPageIdRef.current === targetPageId) {
+        setUploadingBanner(null);
+      }
     }
   };
 
@@ -1457,23 +1522,45 @@ export function PageEditor({
                           pageId={page.id}
                           fileId={fileId}
                           fileRecord={linkedFile}
-                          onFileLinked={(uploaded) => {
+                          onFileLinked={async (uploaded) => {
+                            const targetPageId = page.id;
+                            cancelPendingBlockSave(block.id);
+                            await persistBlockPatch(
+                              block.id,
+                              { content: { file_id: uploaded.id } },
+                              { rethrow: true }
+                            );
+                            if (mountedPageIdRef.current !== targetPageId) return;
                             commitFiles([
                               uploaded,
                               ...filesRef.current.filter((f) => f.id !== uploaded.id),
                             ]);
-                            updateBlockContentDebounced(block.id, { file_id: uploaded.id }, true);
+                            commitBlocks(
+                              blocksRef.current.map((b) =>
+                                b.id === block.id
+                                  ? { ...b, content: { file_id: uploaded.id } }
+                                  : b
+                              )
+                            );
                           }}
                           onFileUpdated={(updated) => {
+                            if (mountedPageIdRef.current !== page.id) return;
                             commitFiles(
                               filesRef.current.map((f) => (f.id === updated.id ? updated : f))
                             );
                           }}
                           onFileDeleted={(deletedFileId) => {
+                            if (mountedPageIdRef.current !== page.id) return;
                             commitFiles(
                               filesRef.current.filter((f) => f.id !== deletedFileId)
                             );
                             updateBlockContentDebounced(block.id, { file_id: null }, true);
+                          }}
+                          onOldFileRemoved={(oldFileId) => {
+                            if (mountedPageIdRef.current !== page.id) return;
+                            commitFiles(
+                              filesRef.current.filter((f) => f.id !== oldFileId)
+                            );
                           }}
                         />
                       </div>
