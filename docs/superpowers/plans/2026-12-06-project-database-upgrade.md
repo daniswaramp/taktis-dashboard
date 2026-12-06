@@ -1,16 +1,16 @@
-# Project Database Upgrade Implementation Plan
+# Project Database Upgrade & MCP OAuth Implementation Plan
 
-**Goal:** Upgrade `taktis-dashboard` from a document/block workspace into a full Notion-style project database with typed properties, multi-view rendering (Table, Board, List), unified reminders, and AI-agent auditability.
+**Goal:** Upgrade `taktis-dashboard` from a document/block workspace into a full Notion-style project database with typed properties, multi-view rendering (Table, Board, List), unified reminders, AI-agent auditability, and OAuth 2.1 authentication (`client_id` + `client_secret`, PKCE, and Dynamic Client Registration) for MCP clients alongside existing `sb_...` API keys.
 
-**Architecture:** Keep Notion's unified `pages` model rather than splitting into separate `projects`/`tasks` tables. A database is a `Page` with `is_database = true` and a typed `database_schema` JSONB definition; every row or Kanban card is a child `Page` with `properties` JSONB, full block content, and attached files. All mutations flow through `src/lib/workspace.ts` so the UI, `/api/v1/*`, and `/api/mcp` share identical validation and activity logging.
+**Architecture:** Keep Notion's unified `pages` model rather than splitting into separate `projects`/`tasks` tables. A database is a `Page` with `is_database = true` and a typed `database_schema` JSONB definition; every row or Kanban card is a child `Page` with `properties` JSONB, full block content, and attached files. All mutations flow through `src/lib/workspace.ts` so the UI, `/api/v1/*`, and `/api/mcp` share identical validation and activity logging. MCP authentication supports both existing `sb_...` Bearer API keys and OAuth 2.1 `sbo_...` Bearer tokens backed by Supabase tables.
 
 **Constraints:**
 
-* Minimal dependencies (native HTML5 drag-and-drop, `<input type="date">`, `<select>`, Tailwind CSS v4).
+* Minimal dependencies (native HTML5 drag-and-drop, `<input type="date">`, `<select>`, Node `node:crypto` for OAuth PKCE/hashing, Tailwind CSS v4).
 
-* Backward-compatible with existing `kanban` and `reminder` blocks.
+* Backward-compatible with existing `kanban` and `reminder` blocks, as well as existing `sb_...` API keys.
 
-* Enforce `public.is_allowed_user()` RLS on any new tables (`database_views`, `activity_log`).
+* Enforce `public.is_allowed_user()` RLS on any new content tables (`database_views`, `activity_log`), and keep `oauth_clients`, `oauth_codes`, and `oauth_tokens` RLS-locked with zero client policies (service-role only, matching `api_keys`).
 
 * Keep `src/lib/*` pure and testable with `tsx --test tests/*.test.ts`.
 
@@ -46,6 +46,14 @@
 
   * Enable RLS with `is_allowed_user()` select policy.
 
+* \[ \] **Create MCP OAuth tables (service-role only, RLS enabled with zero client policies):**
+
+  * `public.oauth_clients`: `id uuid primary key`, `client_id text unique not null`, `client_secret_hash text` (SHA-256, nullable for public PKCE clients), `name text not null`, `redirect_uris text[] not null default '{}'`, `grant_types text[] not null default '{authorization_code,refresh_token}'`, `scopes text[] not null default '{mcp}'`, `created_by text`, `created_at timestamptz default now()`
+
+  * `public.oauth_codes`: `code_hash text primary key`, `client_id text not null references public.oauth_clients(client_id) on delete cascade`, `user_email text not null`, `redirect_uri text not null`, `code_challenge text`, `code_challenge_method text`, `scope text`, `expires_at timestamptz not null`, `used_at timestamptz`
+
+  * `public.oauth_tokens`: `id uuid primary key`, `token_hash text unique not null`, `refresh_token_hash text unique`, `client_id text not null references public.oauth_clients(client_id) on delete cascade`, `user_email text`, `scope text`, `expires_at timestamptz not null`, `revoked_at timestamptz`, `last_used_at timestamptz`, `created_at timestamptz default now()`
+
 ## Phase 2: Types, Validation & Service Layer (`src/lib/`)
 
 * \[ \] **`src/lib/types.ts`:**
@@ -53,6 +61,8 @@
   * Define `PropertyType`: `'status' | 'priority' | 'select' | 'multi_select' | 'date' | 'person' | 'relation' | 'url' | 'number' | 'checkbox'`
 
   * Define `PropertyDefinition`, `DatabaseSchema`, `DatabaseView`, `DatabaseFilter`, `DatabaseSort`, and `ActivityLogEntry`
+
+  * Extend `AuthContext['kind']` to `'user' | 'api_key' | 'oauth'` (with optional `clientId`)
 
   * Implement `validateDatabaseSchema(schema)` and `validatePageProperties(schema, properties)` (reject unknown types, invalid dates, non-numeric numbers, malformed relation UUID arrays)
 
@@ -70,9 +80,15 @@
 
   * Helper `migrateKanbanBlockToDatabase(blockId, actor)` to convert an existing inline `kanban` block into a child database page with real item pages.
 
-## Phase 3: REST API (`/api/v1/*`) & MCP Server (`src/lib/mcp.ts`)
+* \[ \] **`src/lib/oauth.ts` & `src/lib/auth.ts`:**
 
-* \[ \] **New REST endpoints:**
+  * Implement `createOAuthClient`, `verifyClientCredentials`, `createAuthorizationCode`, `exchangeAuthorizationCode` (verifying `redirect_uri`, `client_secret` if confidential, and PKCE `S256` `code_verifier`), `exchangeClientCredentials`, `refreshOAuthToken` (with token rotation), and `revokeOAuthToken`
+
+  * Extend `authenticateRequest()` in `src/lib/auth.ts` to accept both `sb_...` (`api_keys`) and `sbo_...` (`oauth_tokens`, verifying non-revoked and `expires_at > now()`) Bearer tokens, attributing `actor` for `activity_log`.
+
+## Phase 3: REST API (`/api/v1/*`), MCP Server & OAuth 2.1 Endpoints
+
+* \[ \] **New Database & Activity REST endpoints:**
 
   * `GET / POST /api/v1/databases/[id]/items` — query filtered/sorted items or create a new item page with validated `properties`
 
@@ -94,7 +110,23 @@
 
   * `list_activity` (inspect recent agent/human mutations)
 
-## Phase 4: Multi-View UI & Editor Ergonomics (`src/components/`)
+* \[ \] **MCP OAuth 2.1 Discovery & Auth Routes:**
+
+  * `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/api/mcp` (RFC 9728 metadata pointing to the authorization server)
+
+  * `GET /.well-known/oauth-authorization-server` (RFC 8414 metadata advertising `authorization_code`, `client_credentials`, `refresh_token`, `S256` PKCE, and registration endpoint)
+
+  * Update `401` responses in `src/app/api/mcp/route.ts` / `handleMcpHttpPost` to include `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource"`
+
+  * `POST /api/oauth/register` — RFC 7591 Dynamic Client Registration for MCP clients
+
+  * `GET /oauth/authorize` + `POST /api/oauth/authorize` — Consent UI gated by Supabase session + `allowed_emails` (redirects unauthenticated users to `/login?next=...`)
+
+  * `POST /api/oauth/token` — Supports `authorization_code` (with PKCE / secret), `client_credentials` (`client_id` + `client_secret` for headless agents), and `refresh_token`
+
+  * `GET / POST /api/v1/oauth/clients` & `DELETE /api/v1/oauth/clients/[id]` — Session-authenticated management of OAuth `client_id` / `client_secret` pairs.
+
+## Phase 4: Multi-View UI, OAuth Management & Editor Ergonomics (`src/components/`)
 
 * \[ \] **`src/components/DatabaseView.tsx`:**
 
@@ -116,7 +148,9 @@
 
   * Show `updated_by` + recent activity indicator in the page header
 
-  * Subscribe to `database_views` in Realtime alongside `pages`, `blocks`, and `files`.
+  * Subscribe to `database_views` in Realtime alongside `pages`, `blocks`, and `files`
+
+  * Extend the **API Keys** sidebar modal (or add an **OAuth Clients** tab) so users can generate `client_id` + `client_secret` credentials, configure redirect URIs, and revoke active OAuth clients.
 
 * \[ \] **`src/components/KanbanBlock.tsx`:**
 
@@ -130,11 +164,12 @@
 
 * \[ \] `tests/mcp-database.test.ts` — `query_database`, `create_database_item`, `update_item_properties`, and `activity_log` attribution
 
-* \[ \] Run full verification before opening PR:
+* \[ \] `tests/oauth.test.ts` — PKCE `S256` verification, `client_credentials` grant, `authorization_code` single-use enforcement, `refresh_token` rotation, expired/revoked `sbo_...` rejection, and `WWW-Authenticate` discovery header on `/api/mcp`
 
-  ```
+* \[ \] Run full verification before merging PR:
+
+  ```bash
   npx tsc --noEmit
   npm test
   npm run build
-  
   ```
