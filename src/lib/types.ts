@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 export const BLOCK_TYPES = [
   'paragraph',
   'heading_1',
@@ -15,9 +17,91 @@ export const BLOCK_TYPES = [
   'kanban',
   'reminder',
   'file',
+  'database_view',
 ] as const;
 
 export type BlockType = (typeof BLOCK_TYPES)[number];
+
+export const PROPERTY_TYPES = [
+  'status',
+  'priority',
+  'select',
+  'multi_select',
+  'date',
+  'person',
+  'relation',
+  'url',
+  'number',
+  'checkbox',
+] as const;
+
+export type PropertyType = (typeof PROPERTY_TYPES)[number];
+
+export interface PropertyOption {
+  id: string;
+  label: string;
+  color?: string;
+}
+
+export interface PropertyDefinition {
+  id: string;
+  name: string;
+  type: PropertyType;
+  options?: PropertyOption[];
+  target_database_id?: string | null;
+}
+
+export interface DatabaseSchema {
+  properties: PropertyDefinition[];
+}
+
+export type DatabaseViewType = 'table' | 'board' | 'list' | 'calendar';
+
+export interface DatabaseFilter {
+  property_id: string;
+  operator:
+    | 'equals'
+    | 'not_equals'
+    | 'contains'
+    | 'is_empty'
+    | 'is_not_empty'
+    | 'before'
+    | 'after';
+  value?: unknown;
+}
+
+export interface DatabaseSort {
+  property_id: string;
+  direction: 'asc' | 'desc';
+}
+
+export interface DatabaseViewConfig {
+  filters?: DatabaseFilter[];
+  sorts?: DatabaseSort[];
+  group_by?: string | null;
+  visible_columns?: string[];
+}
+
+export interface DatabaseView {
+  id: string;
+  database_id: string;
+  name: string;
+  view_type: DatabaseViewType;
+  config: DatabaseViewConfig;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ActivityLogEntry {
+  id: string;
+  entity_type: string;
+  entity_id: string;
+  actor: string;
+  action: string;
+  diff: Record<string, unknown>;
+  created_at: string;
+}
 
 export interface Page {
   id: string;
@@ -25,9 +109,13 @@ export interface Page {
   title: string;
   icon: string | null;
   is_template: boolean;
+  is_database?: boolean;
+  database_schema?: DatabaseSchema;
+  properties?: Record<string, unknown>;
   archived: boolean;
   position: number;
   created_by: string | null;
+  updated_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -38,6 +126,7 @@ export interface Block {
   type: BlockType;
   position: number;
   content: Record<string, unknown>;
+  updated_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -91,11 +180,25 @@ export interface ApiKeyRecord {
   created_at: string;
 }
 
+export interface OAuthClientRecord {
+  id: string;
+  client_id: string;
+  name: string;
+  redirect_uris: string[];
+  grant_types: string[];
+  scopes: string[];
+  created_by: string | null;
+  created_at: string;
+}
+
 export interface BulkPageInput {
   parent_id?: string | null;
   title: string;
   icon?: string | null;
   is_template?: boolean;
+  is_database?: boolean;
+  database_schema?: DatabaseSchema;
+  properties?: Record<string, unknown>;
   position?: number;
   blocks?: Array<{
     type: BlockType;
@@ -106,9 +209,10 @@ export interface BulkPageInput {
 }
 
 export interface AuthContext {
-  kind: 'user' | 'api_key';
+  kind: 'user' | 'api_key' | 'oauth';
   actor: string;
   keyId?: string;
+  clientId?: string;
 }
 
 export class HttpError extends Error {
@@ -124,6 +228,8 @@ export class HttpError extends Error {
 }
 
 const BLOCK_TYPE_SET: ReadonlySet<string> = new Set(BLOCK_TYPES);
+const PROPERTY_TYPE_SET: ReadonlySet<string> = new Set(PROPERTY_TYPES);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function asPlainObject(value: unknown, label: string): Record<string, unknown> {
   if (value === undefined || value === null) {
@@ -163,6 +269,202 @@ function readOptionalBoolean(
     throw new HttpError(400, `Field "${key}" must be a boolean`, 'INVALID_BLOCK_CONTENT');
   }
   return val;
+}
+
+export function createDefaultProjectDatabaseSchema(): DatabaseSchema {
+  return {
+    properties: [
+      {
+        id: 'status',
+        name: 'Status',
+        type: 'status',
+        options: [
+          { id: 'todo', label: 'To Do', color: 'neutral' },
+          { id: 'in_progress', label: 'In Progress', color: 'blue' },
+          { id: 'review', label: 'Review', color: 'amber' },
+          { id: 'done', label: 'Done', color: 'emerald' },
+        ],
+      },
+      {
+        id: 'priority',
+        name: 'Priority',
+        type: 'priority',
+        options: [
+          { id: 'low', label: 'Low', color: 'neutral' },
+          { id: 'medium', label: 'Medium', color: 'amber' },
+          { id: 'high', label: 'High', color: 'rose' },
+        ],
+      },
+      { id: 'assignee', name: 'Assignee', type: 'person' },
+      { id: 'due_date', name: 'Due Date', type: 'date' },
+      {
+        id: 'tags',
+        name: 'Tags',
+        type: 'multi_select',
+        options: [],
+      },
+    ],
+  };
+}
+
+export function validateDatabaseSchema(raw: unknown): DatabaseSchema {
+  if (raw === undefined || raw === null) {
+    return { properties: [] };
+  }
+  const obj = asPlainObject(raw, 'Database schema');
+  const rawProps = obj.properties === undefined ? [] : obj.properties;
+  if (!Array.isArray(rawProps)) {
+    throw new HttpError(400, 'database_schema.properties must be an array', 'VALIDATION_ERROR');
+  }
+
+  const seenIds = new Set<string>();
+  const properties: PropertyDefinition[] = rawProps.map((item) => {
+    const p = asPlainObject(item, 'Property definition');
+    const name = readOptionalString(p, 'name', '').trim();
+    if (!name) {
+      throw new HttpError(400, 'Property definition requires a non-empty name', 'VALIDATION_ERROR');
+    }
+    const id =
+      readOptionalString(p, 'id', '').trim() ||
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '') ||
+      crypto.randomUUID();
+    if (seenIds.has(id)) {
+      throw new HttpError(400, `Duplicate property id "${id}"`, 'VALIDATION_ERROR');
+    }
+    seenIds.add(id);
+
+    const type = readOptionalString(p, 'type', '');
+    if (!PROPERTY_TYPE_SET.has(type)) {
+      throw new HttpError(400, `Unknown property type: ${type}`, 'VALIDATION_ERROR');
+    }
+
+    const def: PropertyDefinition = {
+      id,
+      name,
+      type: type as PropertyType,
+    };
+
+    if (p.options !== undefined && p.options !== null) {
+      if (!Array.isArray(p.options)) {
+        throw new HttpError(400, `Property "${id}" options must be an array`, 'VALIDATION_ERROR');
+      }
+      def.options = p.options.map((opt) => {
+        const o = asPlainObject(opt, 'Property option');
+        const label = readOptionalString(o, 'label', '').trim();
+        if (!label) {
+          throw new HttpError(400, `Property "${id}" option requires a label`, 'VALIDATION_ERROR');
+        }
+        const optId = readOptionalString(o, 'id', '').trim() || label.toLowerCase().replace(/\s+/g, '_');
+        const color = o.color !== undefined && o.color !== null ? String(o.color) : undefined;
+        return color ? { id: optId, label, color } : { id: optId, label };
+      });
+    }
+
+    if (p.target_database_id !== undefined && p.target_database_id !== null) {
+      if (typeof p.target_database_id !== 'string') {
+        throw new HttpError(400, 'target_database_id must be a string or null', 'VALIDATION_ERROR');
+      }
+      const trimmed = p.target_database_id.trim();
+      def.target_database_id = trimmed || null;
+    }
+
+    return def;
+  });
+
+  return { properties };
+}
+
+export function validatePageProperties(
+  schema: DatabaseSchema,
+  raw: unknown
+): Record<string, unknown> {
+  if (raw === undefined || raw === null) {
+    return {};
+  }
+  const obj = asPlainObject(raw, 'Page properties');
+  const defMap = new Map(schema.properties.map((p) => [p.id, p]));
+  const normalized: Record<string, unknown> = {};
+
+  for (const [key, val] of Object.entries(obj)) {
+    const def = defMap.get(key);
+    if (!def) {
+      if (defMap.size > 0) {
+        throw new HttpError(400, `Unknown property "${key}"`, 'VALIDATION_ERROR');
+      }
+      normalized[key] = val;
+      continue;
+    }
+
+    if (val === null || val === undefined || val === '') {
+      normalized[key] = def.type === 'multi_select' || def.type === 'relation' ? [] : def.type === 'checkbox' ? false : null;
+      continue;
+    }
+
+    switch (def.type) {
+      case 'status':
+      case 'priority':
+      case 'select':
+      case 'person': {
+        if (typeof val !== 'string') {
+          throw new HttpError(400, `Property "${key}" must be a string`, 'VALIDATION_ERROR');
+        }
+        normalized[key] = val;
+        break;
+      }
+      case 'multi_select': {
+        if (!Array.isArray(val) || val.some((v) => typeof v !== 'string')) {
+          throw new HttpError(400, `Property "${key}" must be an array of strings`, 'VALIDATION_ERROR');
+        }
+        normalized[key] = val;
+        break;
+      }
+      case 'relation': {
+        if (!Array.isArray(val) || val.some((v) => typeof v !== 'string' || !UUID_RE.test(v))) {
+          throw new HttpError(400, `Property "${key}" must be an array of valid page UUIDs`, 'VALIDATION_ERROR');
+        }
+        normalized[key] = val;
+        break;
+      }
+      case 'date': {
+        if (typeof val !== 'string' || Number.isNaN(Date.parse(val))) {
+          throw new HttpError(400, `Property "${key}" must be a valid date string`, 'VALIDATION_ERROR');
+        }
+        normalized[key] = val;
+        break;
+      }
+      case 'url': {
+        if (typeof val !== 'string') {
+          throw new HttpError(400, `Property "${key}" must be a URL string`, 'VALIDATION_ERROR');
+        }
+        try {
+          new URL(val);
+        } catch {
+          throw new HttpError(400, `Property "${key}" must be a valid URL`, 'VALIDATION_ERROR');
+        }
+        normalized[key] = val;
+        break;
+      }
+      case 'number': {
+        if (typeof val !== 'number' || Number.isNaN(val)) {
+          throw new HttpError(400, `Property "${key}" must be a number`, 'VALIDATION_ERROR');
+        }
+        normalized[key] = val;
+        break;
+      }
+      case 'checkbox': {
+        if (typeof val !== 'boolean') {
+          throw new HttpError(400, `Property "${key}" must be a boolean`, 'VALIDATION_ERROR');
+        }
+        normalized[key] = val;
+        break;
+      }
+    }
+  }
+
+  return normalized;
 }
 
 function validateKanbanCard(raw: unknown): KanbanCard {
@@ -254,9 +556,6 @@ function validateReminderContent(obj: Record<string, unknown>): Record<string, u
   return result;
 }
 
-/**
- * Validates and normalizes JSONB block content for a given block type.
- */
 export function validateBlockContent(
   type: BlockType,
   content: unknown
@@ -319,6 +618,21 @@ export function validateBlockContent(
       }
       return { file_id: obj.file_id.trim() || null };
     }
+    case 'database_view': {
+      const databaseId = readOptionalString(obj, 'database_id', '').trim();
+      if (!databaseId) {
+        throw new HttpError(
+          400,
+          'database_view block requires a non-empty database_id',
+          'INVALID_BLOCK_CONTENT'
+        );
+      }
+      const viewId =
+        obj.view_id !== undefined && obj.view_id !== null
+          ? readOptionalString(obj, 'view_id', '').trim() || null
+          : null;
+      return { database_id: databaseId, view_id: viewId };
+    }
     case 'kanban':
       return validateKanbanContent(obj);
     case 'reminder':
@@ -327,64 +641,18 @@ export function validateBlockContent(
 }
 
 const TEXT_EDITABLE_EXTENSIONS: ReadonlySet<string> = new Set([
-  'txt',
-  'md',
-  'markdown',
-  'json',
-  'jsonc',
-  'csv',
-  'tsv',
-  'ts',
-  'tsx',
-  'js',
-  'jsx',
-  'mjs',
-  'cjs',
-  'py',
-  'yml',
-  'yaml',
-  'sql',
-  'html',
-  'htm',
-  'css',
-  'scss',
-  'xml',
-  'sh',
-  'bash',
-  'zsh',
-  'env',
-  'toml',
-  'ini',
-  'cfg',
-  'conf',
-  'log',
-  'rs',
-  'go',
-  'java',
-  'c',
-  'cpp',
-  'h',
-  'hpp',
-  'rb',
-  'php',
+  'txt', 'md', 'markdown', 'json', 'jsonc', 'csv', 'tsv', 'ts', 'tsx',
+  'js', 'jsx', 'mjs', 'cjs', 'py', 'yml', 'yaml', 'sql', 'html', 'htm',
+  'css', 'scss', 'xml', 'sh', 'bash', 'zsh', 'env', 'toml', 'ini', 'cfg',
+  'conf', 'log', 'rs', 'go', 'java', 'c', 'cpp', 'h', 'hpp', 'rb', 'php',
 ]);
 
 const TEXT_EDITABLE_MIME_TYPES: ReadonlySet<string> = new Set([
-  'application/json',
-  'application/ld+json',
-  'application/xml',
-  'application/javascript',
-  'application/typescript',
-  'application/x-yaml',
-  'application/yaml',
-  'application/sql',
-  'application/x-sh',
-  'application/toml',
+  'application/json', 'application/ld+json', 'application/xml',
+  'application/javascript', 'application/typescript', 'application/x-yaml',
+  'application/yaml', 'application/sql', 'application/x-sh', 'application/toml',
 ]);
 
-/**
- * Returns true when a file is safe and appropriate to edit as UTF-8 text in-app.
- */
 export function isTextEditableFile(name: string, mimeType: string): boolean {
   const normalizedMime = (mimeType || '').split(';')[0].trim().toLowerCase();
   if (normalizedMime.startsWith('text/') || TEXT_EDITABLE_MIME_TYPES.has(normalizedMime)) {
@@ -400,9 +668,6 @@ export function isTextEditableFile(name: string, mimeType: string): boolean {
   return TEXT_EDITABLE_EXTENSIONS.has(ext);
 }
 
-/**
- * Normalizes a user-supplied filename by stripping path segments and unsafe characters.
- */
 export function sanitizeFilename(name: string): string {
   const normalized = String(name ?? '')
     .replace(/\0/g, '')
