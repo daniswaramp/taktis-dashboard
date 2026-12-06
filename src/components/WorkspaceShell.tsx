@@ -81,9 +81,11 @@ export function UnauthorizedScreen({ email }: { email?: string | null }) {
   return (
     <main className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
       <div className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-8 shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
-          Second Brain
-        </p>
+        <img
+          src="/taktis-logo.svg"
+          alt="Taktis"
+          className="h-7 w-auto"
+        />
         <h1 className="mt-2 text-xl font-semibold text-neutral-900">
           Access denied
         </h1>
@@ -752,10 +754,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         <div className="border-b border-neutral-200 px-3.5 py-3">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="text-sm font-semibold tracking-tight text-neutral-900">
-                Second Brain
-              </p>
-              <p className="truncate text-[11px] text-neutral-500">{userEmail}</p>
+              <img
+                src="/taktis-logo.svg"
+                alt="Taktis"
+                className="h-6 w-auto"
+              />
+              <p className="mt-1 truncate text-[11px] text-neutral-500">{userEmail}</p>
             </div>
             <div className="flex items-center gap-1">
               <button
@@ -1033,7 +1037,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             ☰ Menu
           </button>
           <span className="truncate px-3 text-sm font-medium text-neutral-800">
-            {activePage ? activePage.title : 'Second Brain'}
+            {activePage ? activePage.title : 'Taktis'}
           </span>
           <button
             type="button"

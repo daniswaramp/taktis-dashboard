@@ -41,12 +41,14 @@ export default function LoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
       <div className="w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-7 shadow-sm">
         <div className="mb-6">
-          <p className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+          <img
+            src="/taktis-logo.svg"
+            alt="Taktis"
+            className="h-9 w-auto"
+          />
+          <p className="mt-3 text-xs font-semibold uppercase tracking-wider text-neutral-400">
             Private Workspace
           </p>
-          <h1 className="mt-1 text-xl font-semibold tracking-tight text-neutral-900">
-            Second Brain
-          </h1>
           <p className="mt-1 text-xs text-neutral-500">
             Sign in with your allowlisted account.
           </p>

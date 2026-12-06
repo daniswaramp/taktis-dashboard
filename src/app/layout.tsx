@@ -2,8 +2,11 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Second Brain",
-  description: "Private collaborative second brain workspace",
+  title: "Taktis",
+  description: "Private collaborative Taktis workspace",
+  icons: {
+    icon: "/taktis-logo.svg",
+  },
 };
 
 export default function RootLayout({
