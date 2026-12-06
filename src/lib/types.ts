@@ -92,6 +92,7 @@ export interface ApiKeyRecord {
 }
 
 export interface BulkPageInput {
+  parent_id?: string | null;
   title: string;
   icon?: string | null;
   is_template?: boolean;
