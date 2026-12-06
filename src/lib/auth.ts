@@ -64,6 +64,9 @@ async function defaultGetSessionUser(): Promise<{ email?: string | null } | null
   return data.user;
 }
 
+const ALLOWED_EMAIL_CACHE_TTL_MS = 60_000;
+const allowedEmailCache = new Map<string, number>();
+
 async function defaultIsEmailAllowed(email: string): Promise<boolean> {
   const normalized = email.trim().toLowerCase();
   if (!normalized) {
@@ -80,6 +83,11 @@ async function defaultIsEmailAllowed(email: string): Promise<boolean> {
     return false;
   }
 
+  const cachedUntil = allowedEmailCache.get(normalized);
+  if (cachedUntil && Date.now() < cachedUntil) {
+    return true;
+  }
+
   const supabase = getServiceClient();
   const { data, error } = await supabase
     .from('allowed_emails')
@@ -91,7 +99,16 @@ async function defaultIsEmailAllowed(email: string): Promise<boolean> {
     throw new HttpError(500, 'Failed to check workspace allowlist', 'INTERNAL_ERROR');
   }
 
-  return Boolean(data);
+  if (data) {
+    if (allowedEmailCache.size >= 100) {
+      allowedEmailCache.clear();
+    }
+    allowedEmailCache.set(normalized, Date.now() + ALLOWED_EMAIL_CACHE_TTL_MS);
+    return true;
+  }
+
+  allowedEmailCache.delete(normalized);
+  return false;
 }
 
 /**

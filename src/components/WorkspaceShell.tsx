@@ -432,7 +432,10 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'blocks' }, (payload) => {
-        scheduleRemindersReload();
+        const newRow = payload.new as { page_id?: string; type?: string } | null;
+        if (payload.eventType === 'DELETE' || newRow?.type === 'reminder') {
+          scheduleRemindersReload();
+        }
         const currentId = activePageIdRef.current;
         if (!currentId) return;
         if (payload.eventType === 'DELETE') {
@@ -440,7 +443,6 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           scheduleActivePageReload();
           return;
         }
-        const newRow = payload.new as { page_id?: string } | null;
         if (!newRow?.page_id || newRow.page_id === currentId) {
           scheduleActivePageReload();
         }
@@ -467,14 +469,22 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   };
 
   const handleCreatePage = async (opts: { parentId?: string | null; isTemplate?: boolean } = {}) => {
+    const parentId = opts.parentId ?? null;
+    let maxPos = -1;
+    for (const p of pages) {
+      if ((p.parent_id ?? null) === parentId && p.position > maxPos) {
+        maxPos = p.position;
+      }
+    }
     try {
       const res = await fetch('/api/v1/pages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: opts.isTemplate ? 'Untitled Template' : 'Untitled',
-          parent_id: opts.parentId ?? null,
+          parent_id: parentId,
           is_template: Boolean(opts.isTemplate),
+          position: maxPos + 1,
         }),
       });
       if (!res.ok) {

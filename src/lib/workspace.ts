@@ -490,7 +490,10 @@ export async function addBlocks(
     return { blk, autoChild, validatedContent };
   });
 
-  let nextPos = await getNextBlockPosition(client, pageId);
+  const needsNextPos = prevalidated.some(
+    (item) => typeof item.blk.position !== 'number' || !Number.isFinite(item.blk.position)
+  );
+  let nextPos = needsNextPos ? await getNextBlockPosition(client, pageId) : 0;
 
   // Pass 2: materialize auto-created child pages and build insert rows.
   const rowsToInsert: Array<Record<string, unknown>> = [];
