@@ -5,6 +5,7 @@ import { GET as getPages, POST as createPageRoute } from '../src/app/api/v1/page
 import { GET as getKeys, POST as createKeyRoute } from '../src/app/api/v1/keys/route';
 import { DELETE as deleteKeyRoute } from '../src/app/api/v1/keys/[id]/route';
 import {
+  normalizeBulkPagesPayload,
   normalizeNullableId,
   optionalBoolean,
   optionalNullableString,
@@ -63,6 +64,90 @@ describe('HTTP boundary helpers', () => {
 
     assert.equal(requiredFiniteNonNegativeNumber({ size_bytes: 0 }, 'size_bytes'), 0);
     assert.throws(() => requiredFiniteNonNegativeNumber({ size_bytes: -1 }, 'size_bytes'), HttpError);
+  });
+});
+
+describe('normalizeBulkPagesPayload', () => {
+  it('normalizes valid nested BulkPageInput trees in both wrapped and raw array forms', () => {
+    const payload = {
+      pages: [
+        {
+          title: '  Root Note  ',
+          parent_id: '   ',
+          icon: null,
+          is_template: false,
+          position: 0,
+          blocks: [{ type: 'paragraph', content: { text: 'Hello' }, position: 0 }],
+          children: [
+            {
+              title: 'Child Note',
+              parent_id: ' parent-123 ',
+              icon: '📄',
+              is_template: true,
+              position: 1.5,
+              blocks: [{ type: 'todo', content: { text: 'Task', checked: false }, position: 2 }],
+            },
+          ],
+        },
+      ],
+    };
+
+    const normalized = normalizeBulkPagesPayload(payload);
+    assert.deepEqual(normalized, [
+      {
+        title: 'Root Note',
+        parent_id: null,
+        icon: null,
+        is_template: false,
+        position: 0,
+        blocks: [{ type: 'paragraph', content: { text: 'Hello' }, position: 0 }],
+        children: [
+          {
+            title: 'Child Note',
+            parent_id: 'parent-123',
+            icon: '📄',
+            is_template: true,
+            position: 1.5,
+            blocks: [{ type: 'todo', content: { text: 'Task', checked: false }, position: 2 }],
+          },
+        ],
+      },
+    ]);
+
+    const rawArrayNormalized = normalizeBulkPagesPayload([{ title: 'Single' }]);
+    assert.deepEqual(rawArrayNormalized, [{ title: 'Single' }]);
+  });
+
+  it('rejects malformed fields at any nesting depth with HttpError 400', () => {
+    const invalidPayloads: unknown[] = [
+      { pages: [{ title: 'Root', position: '1' }] },
+      { pages: [{ title: 'Root', position: Number.POSITIVE_INFINITY }] },
+      { pages: [{ title: 'Root', is_template: 'false' }] },
+      { pages: [{ title: 'Root', parent_id: 123 }] },
+      { pages: [{ title: 'Root', icon: 42 }] },
+      { pages: [{ title: 'Root', blocks: [{ type: 'paragraph', position: '1' }] }] },
+      { pages: [{ title: 'Root', blocks: [{ type: 'paragraph', content: 'bad' }] }] },
+      {
+        pages: [
+          {
+            title: 'Root',
+            children: [
+              {
+                title: 'Child',
+                blocks: [{ type: 'paragraph', position: '2' }],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    for (const payload of invalidPayloads) {
+      assert.throws(
+        () => normalizeBulkPagesPayload(payload),
+        (err: unknown) => err instanceof HttpError && err.status === 400
+      );
+    }
   });
 });
 
