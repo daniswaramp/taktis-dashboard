@@ -106,7 +106,6 @@ function assertSafeStoragePath(storagePath: unknown): string {
   if (
     storagePath.startsWith('/') ||
     storagePath.includes('\\') ||
-    storagePath.includes('..') ||
     !UUID_FOLDER_PATH_REGEX.test(storagePath)
   ) {
     throw new HttpError(
@@ -116,7 +115,7 @@ function assertSafeStoragePath(storagePath: unknown): string {
     );
   }
   const [, fileSegment] = storagePath.split('/');
-  if (!fileSegment || fileSegment === '.') {
+  if (!fileSegment || fileSegment === '.' || fileSegment === '..') {
     throw new HttpError(
       400,
       'storage_path must be a safe single-folder UUID path',

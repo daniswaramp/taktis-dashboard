@@ -209,6 +209,7 @@ export function PageEditor({
   // Flush pending debounced edits and clean up timers when switching pages or unmounting.
   useEffect(() => {
     mountedPageIdRef.current = page.id;
+    setSaveStatus('idle');
     setSlashState(null);
     setTemplatePicker(null);
     setConfirmDeletePage(false);
@@ -410,6 +411,7 @@ export function PageEditor({
       setSaveStatus('saved');
     } catch (err) {
       if (opts.rethrow) {
+        if (mountedPageIdRef.current === targetPageId) setSaveStatus('idle');
         throw err;
       }
       if (mountedPageIdRef.current !== targetPageId) return;
@@ -617,6 +619,7 @@ export function PageEditor({
 
   const executeSlashCommand = async (item: SlashCommandItem) => {
     if (!slashState) return;
+    const targetPageId = page.id;
     const targetBlock = blocksRef.current.find((b) => b.id === slashState.blockId);
     const { blockId, slashIndex, cursorPos } = slashState;
     setSlashState(null);
@@ -646,11 +649,15 @@ export function PageEditor({
     }
 
     if (item.action === 'child_page') {
+      if (isEmptyAfterStrip) {
+        cancelPendingBlockSave(blockId);
+      } else {
+        updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
+      }
       const created = await insertBlockAfter(blockId, 'child_page', { title: 'Untitled' });
+      if (mountedPageIdRef.current !== targetPageId) return;
       if (isEmptyAfterStrip && created) {
         await deleteBlockById(blockId, false);
-      } else if (!isEmptyAfterStrip) {
-        updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
       }
       return;
     }

@@ -496,6 +496,56 @@ describe('files service', () => {
     );
   });
 
+  it('allows valid filenames containing double dots while still rejecting traversal paths', async () => {
+    const { db } = createFakeFilesDb();
+
+    const signed = await createSignedUploadUrl(
+      { name: 'notes..v2.txt', mime_type: 'text/plain', page_id: 'page-10' },
+      db
+    );
+    assert.equal(signed.safe_name, 'notes..v2.txt');
+    assert.match(
+      signed.storage_path,
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/notes\.\.v2\.txt$/i
+    );
+
+    const finalized = await finalizeUploadedFile(
+      {
+        storage_path: signed.storage_path,
+        name: 'notes..v2.txt',
+        mime_type: 'text/plain',
+        size_bytes: 42,
+        page_id: 'page-10',
+        actor: 'u@example.com',
+      },
+      db
+    );
+    assert.equal(finalized.name, 'notes..v2.txt');
+    assert.equal(finalized.storage_path, signed.storage_path);
+
+    for (const traversalPath of [
+      '../secret.txt',
+      '11111111-1111-1111-1111-111111111111/..',
+      '11111111-1111-1111-1111-111111111111/.',
+      'uuid/..',
+      'uuid/.',
+    ]) {
+      await assert.rejects(
+        () =>
+          finalizeUploadedFile(
+            {
+              storage_path: traversalPath,
+              name: 'notes..v2.txt',
+              size_bytes: 42,
+              actor: 'u@example.com',
+            },
+            db
+          ),
+        (err: unknown) => err instanceof HttpError && err.status === 400
+      );
+    }
+  });
+
   it('deletes both Storage object and DB row in deleteFile, ignoring already-missing storage objects', async () => {
     const { db, state } = createFakeFilesDb();
     const f1 = await uploadFileBuffer(
