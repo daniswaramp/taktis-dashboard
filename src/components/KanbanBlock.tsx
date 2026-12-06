@@ -49,6 +49,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
   const board = normalizeKanbanContent(content);
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [newCardDrafts, setNewCardDrafts] = useState<Record<string, string>>({});
+  const [draggedCard, setDraggedCard] = useState<{ fromColId: string; cardId: string } | null>(null);
 
   const emit = (next: KanbanContent) => {
     onChange(next);
@@ -180,6 +181,13 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
             return (
               <div
                 key={col.id}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (draggedCard) {
+                    handleMoveCard(draggedCard.fromColId, col.id, draggedCard.cardId);
+                    setDraggedCard(null);
+                  }
+                }}
                 className="flex w-64 shrink-0 flex-col rounded-md border border-neutral-200 bg-white p-2.5"
               >
                 <div className="mb-2 flex items-center gap-1.5">
@@ -210,6 +218,8 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                     return (
                       <div
                         key={card.id}
+                        draggable={!isEditing}
+                        onDragStart={() => setDraggedCard({ fromColId: col.id, cardId: card.id })}
                         className="rounded border border-neutral-200 bg-neutral-50/50 p-2 text-xs"
                       >
                         {isEditing ? (
@@ -242,6 +252,23 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                                     due_date: e.target.value || null,
                                   })
                                 }
+                                className="flex-1 rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] text-neutral-700 outline-none focus:border-neutral-400"
+                              />
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <label className="text-[11px] text-neutral-500">Tags:</label>
+                              <input
+                                type="text"
+                                value={(card.tags ?? []).join(', ')}
+                                onChange={(e) =>
+                                  handleUpdateCard(col.id, card.id, {
+                                    tags: e.target.value
+                                      .split(',')
+                                      .map((t) => t.trim())
+                                      .filter(Boolean),
+                                  })
+                                }
+                                placeholder="tag1, tag2"
                                 className="flex-1 rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] text-neutral-700 outline-none focus:border-neutral-400"
                               />
                             </div>

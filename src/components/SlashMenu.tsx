@@ -134,6 +134,15 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     keywords: ['page', 'subpage', 'child', 'nested'],
   },
   {
+    id: 'database',
+    command: '/database',
+    label: 'Project Database',
+    description: 'Table, Board & List views with properties',
+    badge: '⊞',
+    action: 'database_view',
+    keywords: ['database', 'table', 'project', 'board', 'db'],
+  },
+  {
     id: 'kanban',
     command: '/kanban',
     label: 'Kanban Board',
@@ -242,7 +251,6 @@ export function SlashMenu({
                 aria-selected={isSelected}
                 onMouseEnter={() => onHighlight(idx)}
                 onMouseDown={(e) => {
-                  // Prevent textarea blur before command runs.
                   e.preventDefault();
                   onSelect(item);
                 }}
