@@ -131,6 +131,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [uploadingDrawerFile, setUploadingDrawerFile] = useState(false);
 
   const [keysModalOpen, setKeysModalOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState(false);
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
   const [newKeyName, setNewKeyName] = useState('');
   const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
@@ -768,6 +774,19 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                 className="rounded border border-neutral-200 bg-white px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100"
               >
                 API Keys
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewPassword('');
+                  setConfirmPassword('');
+                  setPasswordError(null);
+                  setPasswordSuccess(false);
+                  setPasswordModalOpen(true);
+                }}
+                className="rounded border border-neutral-200 bg-white px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100"
+              >
+                Password
               </button>
               <button
                 type="button"
@@ -1484,6 +1503,110 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Change Password Modal */}
+      {passwordModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-6 shadow-xl">
+            <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
+              <div>
+                <h3 className="text-sm font-semibold text-neutral-900">Change password</h3>
+                <p className="text-xs text-neutral-500">{userEmail}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordModalOpen(false)}
+                className="rounded border border-neutral-200 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-100"
+              >
+                Close
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setPasswordError(null);
+                setPasswordSuccess(false);
+                if (newPassword.length < 8) {
+                  setPasswordError('Password must be at least 8 characters.');
+                  return;
+                }
+                if (newPassword !== confirmPassword) {
+                  setPasswordError('Passwords do not match.');
+                  return;
+                }
+                setPasswordSaving(true);
+                try {
+                  const supabase = getBrowserClient();
+                  const { error } = await supabase.auth.updateUser({ password: newPassword });
+                  if (error) {
+                    setPasswordError(error.message);
+                    return;
+                  }
+                  setPasswordSuccess(true);
+                  setNewPassword('');
+                  setConfirmPassword('');
+                } catch (err) {
+                  setPasswordError(err instanceof Error ? err.message : 'Failed to update password');
+                } finally {
+                  setPasswordSaving(false);
+                }
+              }}
+              className="mt-4 space-y-3"
+            >
+              <div>
+                <label className="mb-1 block text-xs font-medium text-neutral-700">
+                  New password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="At least 8 characters"
+                  className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm text-neutral-900 outline-none focus:border-neutral-400"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-neutral-700">
+                  Confirm new password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repeat new password"
+                  className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm text-neutral-900 outline-none focus:border-neutral-400"
+                />
+              </div>
+
+              {passwordError && (
+                <p className="rounded bg-red-50 px-3 py-2 text-xs text-red-700">
+                  {passwordError}
+                </p>
+              )}
+              {passwordSuccess && (
+                <p className="rounded bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                  Password updated. You can use it next time you sign in.
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={passwordSaving}
+                className="w-full rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+              >
+                {passwordSaving ? 'Updating…' : 'Update password'}
+              </button>
+            </form>
           </div>
         </div>
       )}
