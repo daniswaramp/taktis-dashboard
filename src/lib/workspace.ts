@@ -2,10 +2,20 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getServiceClient } from './supabase';
 import {
   HttpError,
+  createDefaultProjectDatabaseSchema,
   validateBlockContent,
+  validateDatabaseSchema,
+  validatePageProperties,
+  type ActivityLogEntry,
   type Block,
   type BlockType,
   type BulkPageInput,
+  type DatabaseFilter,
+  type DatabaseSchema,
+  type DatabaseSort,
+  type DatabaseView,
+  type DatabaseViewConfig,
+  type DatabaseViewType,
   type FileRecord,
   type Page,
   type ReminderContent,
@@ -118,9 +128,6 @@ async function getNextBlockPosition(client: WorkspaceDb, pageId: string): Promis
   return maxPos + 1;
 }
 
-/**
- * Lists workspace pages ordered by position ascending.
- */
 export async function listPages(
   opts: { includeArchived?: boolean; onlyTemplates?: boolean } = {},
   db?: WorkspaceClient
@@ -140,9 +147,6 @@ export async function listPages(
   return (data ?? []) as Page[];
 }
 
-/**
- * Fetches a single page along with its ordered blocks and linked files.
- */
 export async function getPageWithBlocks(
   pageId: string,
   db?: WorkspaceClient
@@ -173,15 +177,15 @@ export async function getPageWithBlocks(
   };
 }
 
-/**
- * Creates a single page.
- */
 export async function createPage(
   input: {
     title?: string;
     parent_id?: string | null;
     icon?: string | null;
     is_template?: boolean;
+    is_database?: boolean;
+    database_schema?: DatabaseSchema;
+    properties?: Record<string, unknown>;
     position?: number;
     actor: string;
   },
@@ -199,17 +203,28 @@ export async function createPage(
       ? input.position
       : await getNextPagePosition(client, parentId);
 
+  const insertPayload: Record<string, unknown> = {
+    parent_id: parentId,
+    title: normalizeTitle(input.title, 'Untitled'),
+    icon: input.icon ?? null,
+    is_template: Boolean(input.is_template),
+    archived: false,
+    position,
+    created_by: input.actor,
+  };
+  if (input.is_database !== undefined) {
+    insertPayload.is_database = Boolean(input.is_database);
+  }
+  if (input.database_schema !== undefined) {
+    insertPayload.database_schema = validateDatabaseSchema(input.database_schema);
+  }
+  if (input.properties !== undefined) {
+    insertPayload.properties = input.properties;
+  }
+
   const { data, error } = await client
     .from('pages')
-    .insert({
-      parent_id: parentId,
-      title: normalizeTitle(input.title, 'Untitled'),
-      icon: input.icon ?? null,
-      is_template: Boolean(input.is_template),
-      archived: false,
-      position,
-      created_by: input.actor,
-    })
+    .insert(insertPayload)
     .select('*')
     .single();
 
@@ -284,9 +299,6 @@ function validateBulkTree(items: unknown): void {
   }
 }
 
-/**
- * Recursively creates a nested tree of pages and their blocks in one operation.
- */
 export async function createPagesBulk(
   items: BulkPageInput[],
   actor: string,
@@ -295,7 +307,6 @@ export async function createPagesBulk(
   validateBulkTree(items);
   const client = resolveDb(db);
 
-  // Verify any explicit root parent_id values before inserting.
   for (const item of items) {
     if (item.parent_id !== undefined && item.parent_id !== null) {
       await requirePageExists(client, item.parent_id, 'Parent page not found');
@@ -342,9 +353,6 @@ export async function createPagesBulk(
   return { pages: createdPages, blocksCreated };
 }
 
-/**
- * Updates page metadata, enforcing non-cyclic parent_id hierarchy.
- */
 export async function updatePage(
   pageId: string,
   patch: {
@@ -352,8 +360,12 @@ export async function updatePage(
     icon?: string | null;
     parent_id?: string | null;
     is_template?: boolean;
+    is_database?: boolean;
+    database_schema?: DatabaseSchema;
+    properties?: Record<string, unknown>;
     archived?: boolean;
     position?: number;
+    actor?: string;
   },
   db?: WorkspaceClient
 ): Promise<Page> {
@@ -413,6 +425,18 @@ export async function updatePage(
     }
     updates.position = patch.position;
   }
+  if (patch.is_database !== undefined) {
+    updates.is_database = Boolean(patch.is_database);
+  }
+  if (patch.database_schema !== undefined) {
+    updates.database_schema = validateDatabaseSchema(patch.database_schema);
+  }
+  if (patch.properties !== undefined) {
+    updates.properties = patch.properties;
+  }
+  if (patch.actor !== undefined) {
+    updates.updated_by = patch.actor;
+  }
 
   if (Object.keys(updates).length === 0) {
     return existing;
@@ -429,9 +453,6 @@ export async function updatePage(
   return data as Page;
 }
 
-/**
- * Deletes a page (cascading to child pages and blocks via schema).
- */
 export async function deletePage(pageId: string, db?: WorkspaceClient): Promise<void> {
   const client = resolveDb(db);
   await requirePageExists(client, pageId);
@@ -440,9 +461,6 @@ export async function deletePage(pageId: string, db?: WorkspaceClient): Promise<
   assertNoDbError(error, 'Failed to delete page');
 }
 
-/**
- * Lists blocks belonging to a page, ordered by position ascending.
- */
 export async function listBlocks(pageId: string, db?: WorkspaceClient): Promise<Block[]> {
   const client = resolveDb(db);
   await requirePageExists(client, pageId);
@@ -457,9 +475,6 @@ export async function listBlocks(pageId: string, db?: WorkspaceClient): Promise<
   return (data ?? []) as Block[];
 }
 
-/**
- * Validates and appends blocks to a page, auto-creating child pages when needed.
- */
 export async function addBlocks(
   pageId: string,
   blocks: Array<{ type: BlockType; content?: unknown; position?: number }>,
@@ -477,7 +492,6 @@ export async function addBlocks(
     return [];
   }
 
-  // Pass 1: validate all inputs before auto-creating any child pages.
   const prevalidated = blocks.map((blk) => {
     if (!isPlainObject(blk)) {
       throw new HttpError(400, 'Each block must be an object', 'VALIDATION_ERROR');
@@ -490,9 +504,11 @@ export async function addBlocks(
     return { blk, autoChild, validatedContent };
   });
 
-  let nextPos = await getNextBlockPosition(client, pageId);
+  const needsNextPos = prevalidated.some(
+    (item) => typeof item.blk.position !== 'number' || !Number.isFinite(item.blk.position)
+  );
+  let nextPos = needsNextPos ? await getNextBlockPosition(client, pageId) : 0;
 
-  // Pass 2: materialize auto-created child pages and build insert rows.
   const rowsToInsert: Array<Record<string, unknown>> = [];
   for (const item of prevalidated) {
     let content = item.validatedContent;
@@ -532,9 +548,6 @@ export async function addBlocks(
   return inserted;
 }
 
-/**
- * Updates a block's type, content, or position, validating content against the resulting type.
- */
 export async function updateBlock(
   blockId: string,
   patch: { type?: BlockType; content?: unknown; position?: number },
@@ -585,9 +598,6 @@ export async function updateBlock(
   return data as Block;
 }
 
-/**
- * Deletes a single block by ID.
- */
 export async function deleteBlock(blockId: string, db?: WorkspaceClient): Promise<void> {
   const client = resolveDb(db);
   const { data, error: fetchError } = await client
@@ -605,9 +615,6 @@ export async function deleteBlock(blockId: string, db?: WorkspaceClient): Promis
   assertNoDbError(error, 'Failed to delete block');
 }
 
-/**
- * Reorders blocks within a page according to orderedBlockIds and returns the updated blocks.
- */
 export async function reorderBlocks(
   pageId: string,
   orderedBlockIds: string[],
@@ -662,9 +669,6 @@ export async function reorderBlocks(
   return updated;
 }
 
-/**
- * Clones a template page's blocks into an existing page or a newly created non-template page.
- */
 export async function applyTemplate(
   templateId: string,
   target: { page_id?: string; parent_id?: string | null; title?: string; actor: string },
@@ -708,9 +712,6 @@ export async function applyTemplate(
   return { page: targetPage, blocks: cloned };
 }
 
-/**
- * Lists reminder blocks across non-archived pages, filtered and sorted by due_at ascending (nulls last).
- */
 export async function listReminders(
   opts: { completed?: boolean; before?: string; after?: string } = {},
   db?: WorkspaceClient
@@ -734,14 +735,19 @@ export async function listReminders(
   const client = resolveDb(db);
   const [blocksRes, pagesRes] = await Promise.all([
     client.from('blocks').select('*').eq('type', 'reminder'),
-    client.from('pages').select('id, title').eq('archived', false),
+    client.from('pages').select('id, title, properties').eq('archived', false),
   ]);
 
   assertNoDbError(blocksRes.error, 'Failed to list reminder blocks');
   assertNoDbError(pagesRes.error, 'Failed to load pages for reminders');
 
   const pageTitles = new Map<string, string>();
-  for (const page of (pagesRes.data ?? []) as Array<{ id: string; title: string }>) {
+  const activePages = (pagesRes.data ?? []) as Array<{
+    id: string;
+    title: string;
+    properties?: Record<string, unknown>;
+  }>;
+  for (const page of activePages) {
     pageTitles.set(page.id, page.title);
   }
 
@@ -785,6 +791,34 @@ export async function listReminders(
     });
   }
 
+  for (const page of activePages) {
+    const props = page.properties;
+    if (!props || typeof props !== 'object') continue;
+    const dueRaw = props.due_date;
+    if (typeof dueRaw !== 'string' || !dueRaw.trim() || Number.isNaN(Date.parse(dueRaw))) {
+      continue;
+    }
+    const statusRaw = typeof props.status === 'string' ? props.status.trim().toLowerCase() : '';
+    const isCompleted = statusRaw === 'done' || statusRaw === 'completed' || statusRaw === 'closed';
+    if (opts.completed !== undefined && isCompleted !== opts.completed) {
+      continue;
+    }
+    const dueMs = Date.parse(dueRaw);
+    if (beforeMs !== null && dueMs > beforeMs) continue;
+    if (afterMs !== null && dueMs < afterMs) continue;
+
+    results.push({
+      block_id: `page:${page.id}`,
+      page_id: page.id,
+      page_title: page.title,
+      content: {
+        title: page.title,
+        due_at: dueRaw,
+        completed: isCompleted,
+      },
+    });
+  }
+
   results.sort((a, b) => {
     const aDue = a.content.due_at;
     const bDue = b.content.due_at;
@@ -818,9 +852,6 @@ function collectSearchText(value: unknown, out: string[]): void {
   }
 }
 
-/**
- * Case-insensitive substring search across non-archived page titles, block content text, and file names.
- */
 export async function searchWorkspace(
   query: string,
   db?: WorkspaceClient
@@ -863,4 +894,447 @@ export async function searchWorkspace(
   });
 
   return { pages, blocks, files };
+}
+
+export async function logActivity(
+  entry: {
+    entity_type: string;
+    entity_id: string;
+    actor: string;
+    action: string;
+    diff?: Record<string, unknown>;
+  },
+  db?: WorkspaceClient
+): Promise<void> {
+  try {
+    const client = resolveDb(db);
+    await client.from('activity_log').insert({
+      entity_type: entry.entity_type,
+      entity_id: entry.entity_id,
+      actor: entry.actor,
+      action: entry.action,
+      diff: entry.diff ?? {},
+    });
+  } catch {
+    // Best-effort audit logging so mock DBs without activity_log table don't fail.
+  }
+}
+
+export async function listActivity(
+  opts: { entity_id?: string; limit?: number } = {},
+  db?: WorkspaceClient
+): Promise<ActivityLogEntry[]> {
+  const client = resolveDb(db);
+  let query = client.from('activity_log').select('*');
+  if (opts.entity_id) {
+    query = query.eq('entity_id', opts.entity_id);
+  }
+  const { data, error } = await query.order('created_at', { ascending: false });
+  assertNoDbError(error, 'Failed to list activity log');
+  const rows = (data ?? []) as ActivityLogEntry[];
+  const limit = typeof opts.limit === 'number' && opts.limit > 0 ? opts.limit : 50;
+  return rows.slice(0, limit);
+}
+
+function matchesFilter(page: Page, filter: DatabaseFilter): boolean {
+  const props = page.properties ?? {};
+  const val = filter.property_id === 'title' ? page.title : props[filter.property_id];
+
+  switch (filter.operator) {
+    case 'is_empty':
+      return val === undefined || val === null || val === '' || (Array.isArray(val) && val.length === 0);
+    case 'is_not_empty':
+      return !(val === undefined || val === null || val === '' || (Array.isArray(val) && val.length === 0));
+    case 'equals':
+      if (Array.isArray(val)) return val.includes(filter.value);
+      return val === filter.value;
+    case 'not_equals':
+      if (Array.isArray(val)) return !val.includes(filter.value);
+      return val !== filter.value;
+    case 'contains': {
+      const needle = String(filter.value ?? '').toLowerCase();
+      if (Array.isArray(val)) return val.some((v) => String(v).toLowerCase().includes(needle));
+      return String(val ?? '').toLowerCase().includes(needle);
+    }
+    case 'before': {
+      if (typeof val !== 'string' || typeof filter.value !== 'string') return false;
+      return Date.parse(val) < Date.parse(filter.value);
+    }
+    case 'after': {
+      if (typeof val !== 'string' || typeof filter.value !== 'string') return false;
+      return Date.parse(val) > Date.parse(filter.value);
+    }
+    default:
+      return true;
+  }
+}
+
+function compareSortValues(aVal: unknown, bVal: unknown, direction: 'asc' | 'desc'): number {
+  const mult = direction === 'desc' ? -1 : 1;
+  const aEmpty = aVal === undefined || aVal === null || aVal === '';
+  const bEmpty = bVal === undefined || bVal === null || bVal === '';
+  if (aEmpty && bEmpty) return 0;
+  if (aEmpty) return 1;
+  if (bEmpty) return -1;
+
+  if (typeof aVal === 'number' && typeof bVal === 'number') {
+    return (aVal - bVal) * mult;
+  }
+  if (typeof aVal === 'boolean' && typeof bVal === 'boolean') {
+    return (Number(aVal) - Number(bVal)) * mult;
+  }
+  return String(aVal).localeCompare(String(bVal)) * mult;
+}
+
+export async function queryDatabaseItems(
+  databaseId: string,
+  opts: {
+    filters?: DatabaseFilter[];
+    sorts?: DatabaseSort[];
+    search?: string;
+    limit?: number;
+  } = {},
+  db?: WorkspaceClient
+): Promise<{ database: Page; items: Page[] }> {
+  const client = resolveDb(db);
+  const database = await requirePageExists(client, databaseId, 'Database page not found');
+
+  const { data, error } = await client
+    .from('pages')
+    .select('*')
+    .eq('parent_id', databaseId)
+    .eq('archived', false)
+    .order('position', { ascending: true });
+
+  assertNoDbError(error, 'Failed to query database items');
+  let items = (data ?? []) as Page[];
+
+  if (opts.search && opts.search.trim()) {
+    const needle = opts.search.trim().toLowerCase();
+    items = items.filter((item) => {
+      if (item.title.toLowerCase().includes(needle)) return true;
+      return Object.values(item.properties ?? {}).some((v) =>
+        String(v ?? '').toLowerCase().includes(needle)
+      );
+    });
+  }
+
+  if (opts.filters && opts.filters.length > 0) {
+    items = items.filter((item) => opts.filters!.every((f) => matchesFilter(item, f)));
+  }
+
+  if (opts.sorts && opts.sorts.length > 0) {
+    items = [...items].sort((a, b) => {
+      for (const s of opts.sorts!) {
+        const aVal =
+          s.property_id === 'title'
+            ? a.title
+            : s.property_id === 'created_at'
+            ? a.created_at
+            : s.property_id === 'updated_at'
+            ? a.updated_at
+            : (a.properties ?? {})[s.property_id];
+        const bVal =
+          s.property_id === 'title'
+            ? b.title
+            : s.property_id === 'created_at'
+            ? b.created_at
+            : s.property_id === 'updated_at'
+            ? b.updated_at
+            : (b.properties ?? {})[s.property_id];
+        const cmp = compareSortValues(aVal, bVal, s.direction);
+        if (cmp !== 0) return cmp;
+      }
+      return 0;
+    });
+  }
+
+  if (typeof opts.limit === 'number' && opts.limit > 0) {
+    items = items.slice(0, opts.limit);
+  }
+
+  return { database, items };
+}
+
+export async function createDatabaseItem(
+  databaseId: string,
+  input: {
+    title: string;
+    icon?: string | null;
+    properties?: Record<string, unknown>;
+    blocks?: Array<{ type: BlockType; content?: Record<string, unknown>; position?: number }>;
+    actor: string;
+  },
+  db?: WorkspaceClient
+): Promise<{ page: Page; blocks: Block[] }> {
+  const client = resolveDb(db);
+  const database = await requirePageExists(client, databaseId, 'Database page not found');
+  const schema = database.database_schema ?? { properties: [] };
+  const validatedProps = validatePageProperties(schema, input.properties ?? {});
+
+  const page = await createPage(
+    {
+      title: input.title,
+      parent_id: databaseId,
+      icon: input.icon ?? null,
+      properties: validatedProps,
+      actor: input.actor,
+    },
+    client
+  );
+
+  let blocks: Block[] = [];
+  if (input.blocks && input.blocks.length > 0) {
+    blocks = await addBlocks(page.id, input.blocks, input.actor, client);
+  }
+
+  await logActivity(
+    {
+      entity_type: 'page',
+      entity_id: page.id,
+      actor: input.actor,
+      action: 'create_database_item',
+      diff: { database_id: databaseId, title: page.title, properties: validatedProps },
+    },
+    client
+  );
+
+  return { page, blocks };
+}
+
+export async function updatePageProperties(
+  pageId: string,
+  patch: Record<string, unknown>,
+  actor: string,
+  db?: WorkspaceClient
+): Promise<Page> {
+  const client = resolveDb(db);
+  const existing = await requirePageExists(client, pageId);
+
+  let schema: DatabaseSchema = { properties: [] };
+  if (existing.parent_id) {
+    const parent = await requirePageExists(client, existing.parent_id);
+    if (parent.database_schema) {
+      schema = parent.database_schema;
+    }
+  }
+
+  const merged = { ...(existing.properties ?? {}), ...patch };
+  const validated = validatePageProperties(schema, merged);
+
+  const { data, error } = await client
+    .from('pages')
+    .update({ properties: validated, updated_by: actor })
+    .eq('id', pageId)
+    .select('*')
+    .single();
+
+  assertNoDbError(error, 'Failed to update page properties');
+
+  await logActivity(
+    {
+      entity_type: 'page',
+      entity_id: pageId,
+      actor,
+      action: 'update_properties',
+      diff: { before: existing.properties ?? {}, patch, after: validated },
+    },
+    client
+  );
+
+  return data as Page;
+}
+
+export async function listDatabaseViews(
+  databaseId: string,
+  db?: WorkspaceClient
+): Promise<DatabaseView[]> {
+  const client = resolveDb(db);
+  await requirePageExists(client, databaseId, 'Database page not found');
+  const { data, error } = await client
+    .from('database_views')
+    .select('*')
+    .eq('database_id', databaseId)
+    .order('position', { ascending: true });
+
+  assertNoDbError(error, 'Failed to list database views');
+  return (data ?? []) as DatabaseView[];
+}
+
+export async function createDatabaseView(
+  databaseId: string,
+  input: {
+    name?: string;
+    view_type?: DatabaseViewType;
+    config?: DatabaseViewConfig;
+    position?: number;
+  },
+  db?: WorkspaceClient
+): Promise<DatabaseView> {
+  const client = resolveDb(db);
+  await requirePageExists(client, databaseId, 'Database page not found');
+
+  const viewType = input.view_type ?? 'table';
+  if (!['table', 'board', 'list', 'calendar'].includes(viewType)) {
+    throw new HttpError(400, `Invalid view_type: ${viewType}`, 'VALIDATION_ERROR');
+  }
+
+  const existing = await listDatabaseViews(databaseId, client);
+  const position =
+    typeof input.position === 'number' && Number.isFinite(input.position)
+      ? input.position
+      : existing.length;
+
+  const { data, error } = await client
+    .from('database_views')
+    .insert({
+      database_id: databaseId,
+      name: (input.name ?? '').trim() || `${viewType[0].toUpperCase()}${viewType.slice(1)} View`,
+      view_type: viewType,
+      config: input.config ?? {},
+      position,
+    })
+    .select('*')
+    .single();
+
+  assertNoDbError(error, 'Failed to create database view');
+  return data as DatabaseView;
+}
+
+export async function updateDatabaseView(
+  viewId: string,
+  patch: {
+    name?: string;
+    view_type?: DatabaseViewType;
+    config?: DatabaseViewConfig;
+    position?: number;
+  },
+  db?: WorkspaceClient
+): Promise<DatabaseView> {
+  const client = resolveDb(db);
+  const updates: Record<string, unknown> = {};
+  if (patch.name !== undefined) updates.name = patch.name.trim() || 'View';
+  if (patch.view_type !== undefined) {
+    if (!['table', 'board', 'list', 'calendar'].includes(patch.view_type)) {
+      throw new HttpError(400, `Invalid view_type: ${patch.view_type}`, 'VALIDATION_ERROR');
+    }
+    updates.view_type = patch.view_type;
+  }
+  if (patch.config !== undefined) updates.config = patch.config;
+  if (patch.position !== undefined) updates.position = patch.position;
+
+  const { data, error } = await client
+    .from('database_views')
+    .update(updates)
+    .eq('id', viewId)
+    .select('*')
+    .single();
+
+  assertNoDbError(error, 'Failed to update database view');
+  if (!data) throw new HttpError(404, 'Database view not found', 'NOT_FOUND');
+  return data as DatabaseView;
+}
+
+export async function deleteDatabaseView(viewId: string, db?: WorkspaceClient): Promise<void> {
+  const client = resolveDb(db);
+  const { error } = await client.from('database_views').delete().eq('id', viewId);
+  assertNoDbError(error, 'Failed to delete database view');
+}
+
+export async function migrateKanbanBlockToDatabase(
+  blockId: string,
+  actor: string,
+  db?: WorkspaceClient
+): Promise<{ database: Page; itemsCreated: number }> {
+  const client = resolveDb(db);
+  const { data: blk, error } = await client
+    .from('blocks')
+    .select('*')
+    .eq('id', blockId)
+    .maybeSingle();
+
+  assertNoDbError(error, 'Failed to fetch kanban block');
+  if (!blk) throw new HttpError(404, 'Block not found', 'NOT_FOUND');
+  const block = blk as Block;
+  if (block.type !== 'kanban') {
+    throw new HttpError(400, 'Block is not a kanban board', 'VALIDATION_ERROR');
+  }
+
+  const content = validateBlockContent('kanban', block.content) as {
+    title: string;
+    columns: Array<{
+      id: string;
+      title: string;
+      cards: Array<{
+        id: string;
+        title: string;
+        description?: string;
+        tags?: string[];
+        due_date?: string | null;
+      }>;
+    }>;
+  };
+
+  const baseSchema = createDefaultProjectDatabaseSchema();
+  const statusProp = baseSchema.properties.find((p) => p.id === 'status');
+  if (statusProp && content.columns.length > 0) {
+    statusProp.options = content.columns.map((col) => ({
+      id: col.id,
+      label: col.title,
+    }));
+  }
+
+  const database = await createPage(
+    {
+      title: content.title || 'Project Board',
+      parent_id: block.page_id,
+      icon: '🗂️',
+      is_database: true,
+      database_schema: baseSchema,
+      actor,
+    },
+    client
+  );
+
+  await createDatabaseView(
+    database.id,
+    { name: 'Board', view_type: 'board', config: { group_by: 'status' } },
+    client
+  );
+
+  let itemsCreated = 0;
+  for (const col of content.columns) {
+    for (const card of col.cards) {
+      const blocks: Array<{ type: BlockType; content?: Record<string, unknown> }> = [];
+      if (card.description) {
+        blocks.push({ type: 'paragraph', content: { text: card.description } });
+      }
+      await createDatabaseItem(
+        database.id,
+        {
+          title: card.title || 'Untitled task',
+          properties: {
+            status: col.id,
+            due_date: card.due_date ?? null,
+            tags: card.tags ?? [],
+          },
+          blocks,
+          actor,
+        },
+        client
+      );
+      itemsCreated++;
+    }
+  }
+
+  await updateBlock(
+    block.id,
+    {
+      type: 'database_view',
+      content: { database_id: database.id, view_id: null },
+    },
+    client
+  );
+
+  return { database, itemsCreated };
 }
