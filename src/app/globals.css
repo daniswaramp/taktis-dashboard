@@ -1,1 +1,191 @@
 @import "tailwindcss";
+
+:root {
+  --n-bg: #ffffff;
+  --n-sidebar: #f7f7f5;
+  --n-text: #37352f;
+  --n-muted: #787774;
+  --n-border: #e9e9e7;
+  --n-hover: rgba(55, 53, 47, 0.06);
+  --n-active: rgba(55, 53, 47, 0.08);
+  --n-blue: #2383e2;
+  --n-card: #ffffff;
+  --n-card-shadow: 0 1px 2px rgba(15, 15, 15, 0.08), 0 0 0 1px rgba(15, 15, 15, 0.06);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+}
+
+html.dark body,
+body.dark {
+  --n-bg: #191919;
+  --n-sidebar: #202020;
+  --n-text: rgba(255, 255, 255, 0.86);
+  --n-muted: #9b9a97;
+  --n-border: #2f2f2f;
+  --n-hover: rgba(255, 255, 255, 0.055);
+  --n-active: rgba(255, 255, 255, 0.08);
+  --n-card: #252525;
+  --n-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  background-color: var(--n-bg);
+  color: var(--n-text);
+}
+
+body {
+  background-color: var(--n-bg);
+  color: var(--n-text);
+  transition: background-color 200ms ease, color 200ms ease;
+}
+
+.n-sidebar {
+  background-color: var(--n-sidebar);
+  border-color: var(--n-border);
+  transition: background-color 200ms ease, border-color 200ms ease, transform 260ms var(--ease-out);
+}
+
+.n-surface {
+  background-color: var(--n-bg);
+  color: var(--n-text);
+}
+
+.n-border {
+  border-color: var(--n-border);
+}
+
+.n-muted {
+  color: var(--n-muted);
+}
+
+.n-hover {
+  transition: background-color 120ms ease;
+}
+.n-hover:hover {
+  background-color: var(--n-hover);
+}
+
+.n-active {
+  background-color: var(--n-active);
+  font-weight: 500;
+}
+
+/* Stationary hover hit-target + child surface lift (prevents pointer edge flicker) */
+.n-card-wrap {
+  display: block;
+}
+.n-card-surface {
+  background-color: var(--n-card);
+  box-shadow: var(--n-card-shadow);
+  transition: transform 180ms var(--ease-out), box-shadow 180ms ease, background-color 140ms ease;
+}
+.n-card-wrap:hover .n-card-surface {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 14px rgba(15, 15, 15, 0.1), 0 0 0 1px rgba(15, 15, 15, 0.08);
+}
+html.dark .n-card-wrap:hover .n-card-surface,
+body.dark .n-card-wrap:hover .n-card-surface {
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+.n-card-wrap:active .n-card-surface {
+  transform: translateY(0) scale(0.99);
+  transition-duration: 90ms;
+}
+
+/* Delayed hover-only reveal (waits for pointer settle, instant exit) */
+.row-open-pill {
+  opacity: 0;
+  transform: translateX(4px);
+  transition: opacity 120ms ease 0ms, transform 140ms var(--ease-out) 0ms;
+}
+tr:hover .row-open-pill,
+tr:focus-within .row-open-pill {
+  opacity: 1;
+  transform: translateX(0);
+  transition-delay: 80ms;
+}
+
+/* CSS Grid Accordion for nested sidebar tree */
+.tree-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 220ms var(--ease-out), opacity 180ms ease;
+}
+.tree-accordion.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.tree-accordion-inner {
+  overflow: hidden;
+}
+
+/* Tactile button press */
+.btn-press {
+  transition: transform 110ms var(--ease-out), background-color 120ms ease, opacity 120ms ease;
+}
+.btn-press:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@keyframes viewEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes peekEnterDesktop {
+  from { opacity: 0; transform: translateX(32px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes peekEnterMobile {
+  from { opacity: 0; transform: translateY(36px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes modalPopIn {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes backdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes rowHighlight {
+  0% { background-color: rgba(35, 131, 226, 0.2); }
+  100% { background-color: transparent; }
+}
+
+.anim-view {
+  animation: viewEnter 200ms var(--ease-out) both;
+}
+.anim-modal-in {
+  animation: modalPopIn 180ms var(--ease-out) both;
+}
+.anim-backdrop-in {
+  animation: backdropIn 160ms ease-out both;
+}
+.anim-flash {
+  animation: rowHighlight 900ms ease-out;
+}
+.anim-panel-in {
+  animation: peekEnterMobile 260ms var(--ease-out) both;
+}
+@media (min-width: 768px) {
+  .anim-panel-in {
+    animation: peekEnterDesktop 260ms var(--ease-out) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+  }
+  .n-card-wrap:hover .n-card-surface,
+  .n-card-wrap:active .n-card-surface,
+  .btn-press:active:not(:disabled) {
+    transform: none !important;
+  }
+  .tree-accordion {
+    transition: opacity 150ms ease !important;
+  }
+  .anim-view,
+  .anim-panel-in,
+  .anim-modal-in {
+    animation: backdropIn 140ms ease-out both !important;
+  }
+}
