@@ -9,6 +9,7 @@ import {
   type Page,
   type ReminderContent,
 } from '@/lib/types';
+import { DatabaseView } from './DatabaseView';
 import { FileBlock, uploadFileViaSignedUrl } from './FileBlock';
 import { createDefaultKanbanContent, KanbanBlock } from './KanbanBlock';
 import { filterSlashCommands, SlashMenu, type SlashCommandItem } from './SlashMenu';
@@ -53,6 +54,8 @@ function getDefaultContent(type: BlockType): Record<string, unknown> {
       return { file_id: null };
     case 'child_page':
       return { title: 'Untitled' };
+    case 'database_view':
+      return { database_id: '', view_id: null };
   }
 }
 
@@ -198,6 +201,10 @@ export function PageEditor({
   const metaSaveSeqRef = useRef(0);
   const blockTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const pendingBlockPatchesRef = useRef<Map<string, Record<string, unknown>>>(new Map());
+  const pendingCreatePromisesRef = useRef<Map<string, Promise<string | null>>>(new Map());
+  const tempToRealIdRef = useRef<Map<string, string>>(new Map());
+  const blockKeyMapRef = useRef<Map<string, string>>(new Map());
+  const deletedTempIdsRef = useRef<Set<string>>(new Set());
   const metaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingMetaPatchRef = useRef<{ pageId: string; title: string; icon: string | null } | null>(
     null
@@ -206,7 +213,6 @@ export function PageEditor({
   const slashFileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingFileSlashRef = useRef<{ blockId: string; replaceCurrent: boolean } | null>(null);
 
-  // Flush pending debounced edits and clean up timers when switching pages or unmounting.
   useEffect(() => {
     mountedPageIdRef.current = page.id;
     setSaveStatus('idle');
@@ -224,12 +230,16 @@ export function PageEditor({
         const content = pendingBlocks.get(blockId);
         if (content !== undefined) {
           pendingBlocks.delete(blockId);
-          void fetch(`/api/v1/blocks/${blockId}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ content }),
-            keepalive: true,
-          });
+          void (async () => {
+            const resolvedId = await resolveBlockId(blockId);
+            if (!resolvedId || deletedTempIdsRef.current.has(blockId)) return;
+            void fetch(`/api/v1/blocks/${resolvedId}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ content }),
+              keepalive: true,
+            });
+          })();
         }
       }
       timers.clear();
@@ -380,6 +390,21 @@ export function PageEditor({
     }
   };
 
+  const resolveBlockId = async (blockId: string): Promise<string | null> => {
+    if (!blockId.startsWith('temp-')) {
+      return blockId;
+    }
+    const mapped = tempToRealIdRef.current.get(blockId);
+    if (mapped) {
+      return mapped;
+    }
+    const pending = pendingCreatePromisesRef.current.get(blockId);
+    if (!pending) {
+      return null;
+    }
+    return pending;
+  };
+
   const cancelPendingBlockSave = (blockId: string) => {
     const timer = blockTimersRef.current.get(blockId);
     if (timer) {
@@ -388,6 +413,10 @@ export function PageEditor({
     }
     pendingBlockPatchesRef.current.delete(blockId);
     onDirtyBlockChange(blockId, false);
+    const mapped = tempToRealIdRef.current.get(blockId);
+    if (mapped) {
+      onDirtyBlockChange(mapped, false);
+    }
   };
 
   const persistBlockPatch = async (
@@ -398,8 +427,17 @@ export function PageEditor({
     const targetPageId = page.id;
     setSaveStatus('saving');
     onDirtyBlockChange(blockId, true);
+    let resolvedId: string | null = blockId;
     try {
-      const res = await fetch(`/api/v1/blocks/${blockId}`, {
+      resolvedId = await resolveBlockId(blockId);
+      if (!resolvedId || deletedTempIdsRef.current.has(blockId)) {
+        if (mountedPageIdRef.current === targetPageId) setSaveStatus('idle');
+        return;
+      }
+      if (resolvedId !== blockId) {
+        onDirtyBlockChange(resolvedId, true);
+      }
+      const res = await fetch(`/api/v1/blocks/${resolvedId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
@@ -420,6 +458,9 @@ export function PageEditor({
     } finally {
       if (mountedPageIdRef.current === targetPageId && !blockTimersRef.current.has(blockId)) {
         onDirtyBlockChange(blockId, false);
+        if (resolvedId && resolvedId !== blockId && !blockTimersRef.current.has(resolvedId)) {
+          onDirtyBlockChange(resolvedId, false);
+        }
       }
     }
   };
@@ -475,43 +516,150 @@ export function PageEditor({
     const targetPageId = page.id;
     const current = blocksRef.current;
     const afterIdx = afterBlockId ? current.findIndex((b) => b.id === afterBlockId) : current.length - 1;
-    let position: number | undefined;
+    let position: number;
     if (afterIdx >= 0 && afterIdx < current.length - 1) {
       position = (current[afterIdx].position + current[afterIdx + 1].position) / 2;
     } else if (current.length > 0) {
       position = current[current.length - 1].position + 1;
+    } else {
+      position = 0;
     }
 
-    try {
-      const res = await fetch(`/api/v1/pages/${targetPageId}/blocks`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          type,
-          content: content ?? getDefaultContent(type),
-          position,
-        }),
-      });
-      if (!res.ok) {
-        throw new Error('Failed to add block');
-      }
-      const data = (await res.json()) as { blocks: Block[] };
-      const created = data.blocks[0];
-      if (!created) return null;
-      if (mountedPageIdRef.current !== targetPageId) return null;
+    const payloadContent = content ?? getDefaultContent(type);
+    const optimistic = type !== 'child_page' && type !== 'file';
 
-      const updated = [...blocksRef.current, created].sort((a, b) => a.position - b.position);
-      commitBlocks(updated);
-      if (type === 'child_page') {
-        onPagesRefresh();
+    if (!optimistic) {
+      try {
+        const res = await fetch(`/api/v1/pages/${targetPageId}/blocks`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type,
+            content: payloadContent,
+            position,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error('Failed to add block');
+        }
+        const data = (await res.json()) as { blocks: Block[] };
+        const created = data.blocks[0];
+        if (!created) return null;
+        if (mountedPageIdRef.current !== targetPageId) return null;
+
+        const updated = [...blocksRef.current, created].sort((a, b) => a.position - b.position);
+        commitBlocks(updated);
+        if (type === 'child_page') {
+          onPagesRefresh();
+        }
+        return created;
+      } catch (err) {
+        if (mountedPageIdRef.current === targetPageId) {
+          setErrorBanner(err instanceof Error ? err.message : 'Failed to create block');
+        }
+        return null;
       }
-      return created;
-    } catch (err) {
-      if (mountedPageIdRef.current === targetPageId) {
-        setErrorBanner(err instanceof Error ? err.message : 'Failed to create block');
-      }
-      return null;
     }
+
+    const tempId = `temp-${crypto.randomUUID()}`;
+    const nowIso = new Date().toISOString();
+    const optimisticBlock: Block = {
+      id: tempId,
+      page_id: targetPageId,
+      type,
+      position,
+      content: payloadContent,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    blockKeyMapRef.current.set(tempId, tempId);
+    const withOptimistic = [...blocksRef.current, optimisticBlock].sort(
+      (a, b) => a.position - b.position
+    );
+    commitBlocks(withOptimistic);
+    onDirtyBlockChange(tempId, true);
+    setSaveStatus('saving');
+
+    const createPromise = (async (): Promise<string | null> => {
+      try {
+        const res = await fetch(`/api/v1/pages/${targetPageId}/blocks`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            type,
+            content: payloadContent,
+            position,
+          }),
+        });
+        if (!res.ok) {
+          throw new Error('Failed to add block');
+        }
+        const data = (await res.json()) as { blocks: Block[] };
+        const created = data.blocks[0];
+        if (!created) {
+          throw new Error('Failed to add block');
+        }
+
+        tempToRealIdRef.current.set(tempId, created.id);
+        blockKeyMapRef.current.set(created.id, tempId);
+
+        if (deletedTempIdsRef.current.has(tempId)) {
+          void fetch(`/api/v1/blocks/${created.id}`, { method: 'DELETE', keepalive: true });
+          return created.id;
+        }
+
+        if (mountedPageIdRef.current === targetPageId) {
+          const latestLocal = blocksRef.current.find((b) => b.id === tempId);
+          const mergedBlock: Block = latestLocal
+            ? {
+                ...created,
+                type: latestLocal.type,
+                content: latestLocal.content,
+                position: latestLocal.position,
+              }
+            : created;
+
+          commitBlocks(
+            blocksRef.current
+              .map((b) => (b.id === tempId ? mergedBlock : b))
+              .sort((a, b) => a.position - b.position)
+          );
+
+          const el = blockInputRefs.current.get(tempId);
+          if (el) {
+            blockInputRefs.current.set(created.id, el);
+            blockInputRefs.current.delete(tempId);
+          }
+
+          setSlashState((prev) => (prev && prev.blockId === tempId ? { ...prev, blockId: created.id } : prev));
+          setTemplatePicker((prev) =>
+            prev && prev.blockId === tempId ? { ...prev, blockId: created.id } : prev
+          );
+
+          onDirtyBlockChange(tempId, false);
+          if (blockTimersRef.current.has(tempId)) {
+            onDirtyBlockChange(created.id, true);
+          } else {
+            setSaveStatus('saved');
+          }
+        }
+        return created.id;
+      } catch (err) {
+        if (mountedPageIdRef.current === targetPageId) {
+          commitBlocks(blocksRef.current.filter((b) => b.id !== tempId));
+          onDirtyBlockChange(tempId, false);
+          setErrorBanner(err instanceof Error ? err.message : 'Failed to create block');
+          setSaveStatus('idle');
+        }
+        return null;
+      } finally {
+        pendingCreatePromisesRef.current.delete(tempId);
+      }
+    })();
+
+    pendingCreatePromisesRef.current.set(tempId, createPromise);
+    return optimisticBlock;
   };
 
   const deleteBlockById = async (blockId: string, focusPrevious = false) => {
@@ -520,6 +668,9 @@ export function PageEditor({
     const idx = current.findIndex((b) => b.id === blockId);
     const prevBlock = idx > 0 ? current[idx - 1] : null;
 
+    if (blockId.startsWith('temp-')) {
+      deletedTempIdsRef.current.add(blockId);
+    }
     cancelPendingBlockSave(blockId);
 
     commitBlocks(current.filter((b) => b.id !== blockId));
@@ -527,9 +678,14 @@ export function PageEditor({
       focusBlock(prevBlock.id);
     }
 
+    const resolvedId = await resolveBlockId(blockId);
+    if (!resolvedId) {
+      return;
+    }
+
     try {
-      const res = await fetch(`/api/v1/blocks/${blockId}`, { method: 'DELETE' });
-      if (!res.ok) {
+      const res = await fetch(`/api/v1/blocks/${resolvedId}`, { method: 'DELETE' });
+      if (!res.ok && res.status !== 404) {
         throw new Error('Failed to delete block');
       }
     } catch (err) {
@@ -552,10 +708,14 @@ export function PageEditor({
     commitBlocks(reordered);
 
     try {
+      const resolvedIds = await Promise.all(reordered.map((b) => resolveBlockId(b.id)));
+      const orderedIds = resolvedIds.filter((id): id is string => Boolean(id));
+      if (orderedIds.length === 0) return;
+
       const res = await fetch(`/api/v1/pages/${targetPageId}/blocks/reorder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ordered_block_ids: reordered.map((b) => b.id) }),
+        body: JSON.stringify({ ordered_block_ids: orderedIds }),
       });
       if (!res.ok) {
         throw new Error('Failed to reorder blocks');
@@ -658,6 +818,40 @@ export function PageEditor({
       if (mountedPageIdRef.current !== targetPageId) return;
       if (isEmptyAfterStrip && created) {
         await deleteBlockById(blockId, false);
+      }
+      return;
+    }
+
+    if (item.action === 'database_view') {
+      if (isEmptyAfterStrip) {
+        cancelPendingBlockSave(blockId);
+      } else {
+        updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
+      }
+      try {
+        const dbRes = await fetch('/api/v1/pages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: 'Project Database',
+            parent_id: targetPageId,
+            icon: '⊞',
+            is_database: true,
+          }),
+        });
+        if (!dbRes.ok) throw new Error('Failed to create database');
+        const dbData = (await dbRes.json()) as { page: Page };
+        onPagesRefresh();
+        const created = await insertBlockAfter(blockId, 'database_view', {
+          database_id: dbData.page.id,
+          view_id: null,
+        });
+        if (mountedPageIdRef.current !== targetPageId) return;
+        if (isEmptyAfterStrip && created) {
+          await deleteBlockById(blockId, false);
+        }
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to create database');
       }
       return;
     }
@@ -904,7 +1098,6 @@ export function PageEditor({
         </div>
       )}
 
-      {/* Top breadcrumbs + actions */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500">
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           {breadcrumbs.map((ancestor) => (
@@ -980,7 +1173,6 @@ export function PageEditor({
         </div>
       </div>
 
-      {/* Page icon + title */}
       <div className="mb-6 flex items-center gap-3 border-b border-neutral-100 pb-4">
         <input
           type="text"
@@ -1001,6 +1193,104 @@ export function PageEditor({
         />
       </div>
 
+      {page.updated_by && (
+        <p className="-mt-4 mb-4 text-[11px] text-neutral-400">
+          Last updated by <span className="font-medium text-neutral-600">{page.updated_by}</span>
+        </p>
+      )}
+
+      {(() => {
+        const parentDb = page.parent_id
+          ? allPages.find((p) => p.id === page.parent_id && p.is_database)
+          : null;
+        if (!parentDb || !parentDb.database_schema?.properties?.length) return null;
+        const props = page.properties ?? {};
+        const patchProp = async (patch: Record<string, unknown>) => {
+          const res = await fetch(`/api/v1/pages/${page.id}/properties`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch),
+          });
+          if (res.ok) {
+            onPagesRefresh();
+          }
+        };
+        return (
+          <div className="mb-5 rounded-lg border border-neutral-200 bg-neutral-50/70 p-3">
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+              Properties · {parentDb.title}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {parentDb.database_schema.properties.map((prop) => {
+                const val = props[prop.id];
+                return (
+                  <div key={prop.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-neutral-500">{prop.name}</span>
+                    {prop.type === 'status' || prop.type === 'priority' || prop.type === 'select' ? (
+                      <select
+                        value={typeof val === 'string' ? val : ''}
+                        onChange={(e) => void patchProp({ [prop.id]: e.target.value || null })}
+                        className="rounded border border-neutral-200 bg-white px-2 py-0.5 text-xs text-neutral-800 outline-none"
+                      >
+                        <option value="">—</option>
+                        {(prop.options ?? []).map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : prop.type === 'date' ? (
+                      <input
+                        type="date"
+                        value={typeof val === 'string' ? val.slice(0, 10) : ''}
+                        onChange={(e) => void patchProp({ [prop.id]: e.target.value || null })}
+                        className="rounded border border-neutral-200 bg-white px-2 py-0.5 text-xs text-neutral-800 outline-none"
+                      />
+                    ) : prop.type === 'checkbox' ? (
+                      <input
+                        type="checkbox"
+                        checked={Boolean(val)}
+                        onChange={(e) => void patchProp({ [prop.id]: e.target.checked })}
+                        className="h-3.5 w-3.5 accent-neutral-900"
+                      />
+                    ) : (
+                      <input
+                        type={prop.type === 'number' ? 'number' : 'text'}
+                        defaultValue={
+                          Array.isArray(val) ? val.join(', ') : val !== undefined && val !== null ? String(val) : ''
+                        }
+                        onBlur={(e) => {
+                          const raw = e.target.value.trim();
+                          const nextVal =
+                            prop.type === 'multi_select'
+                              ? raw.split(',').map((s) => s.trim()).filter(Boolean)
+                              : prop.type === 'number'
+                              ? raw === '' ? null : Number(raw)
+                              : raw || null;
+                          void patchProp({ [prop.id]: nextVal });
+                        }}
+                        className="w-40 rounded border border-neutral-200 bg-white px-2 py-0.5 text-xs text-neutral-800 outline-none"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {page.is_database && (
+        <div className="mb-6">
+          <DatabaseView
+            databaseId={page.id}
+            initialDatabase={page}
+            allPages={allPages}
+            onOpenPage={onSelectPage}
+          />
+        </div>
+      )}
+
       {errorBanner && (
         <div className="mb-4 flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           <span>{errorBanner}</span>
@@ -1020,7 +1310,6 @@ export function PageEditor({
         </div>
       )}
 
-      {/* Blocks */}
       <div className="space-y-1.5">
         {blocks.length === 0 ? (
           <button
@@ -1036,8 +1325,10 @@ export function PageEditor({
             const isTemplatePickerOpen = templatePicker?.blockId === block.id;
 
             return (
-              <div key={block.id} className="group relative flex items-start gap-1.5">
-                {/* Reorder & delete controls */}
+              <div
+                key={blockKeyMapRef.current.get(block.id) ?? block.id}
+                className="group relative flex items-start gap-1.5"
+              >
                 <div className="mt-1 flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                   <button
                     type="button"
@@ -1070,7 +1361,6 @@ export function PageEditor({
                   </button>
                 </div>
 
-                {/* Block content */}
                 <div className="relative min-w-0 flex-1">
                   {block.type === 'paragraph' && (
                     <AutoResizeTextarea
@@ -1503,6 +1793,23 @@ export function PageEditor({
                     );
                   })()}
 
+                  {block.type === 'database_view' && (() => {
+                    const dbId =
+                      typeof block.content?.database_id === 'string'
+                        ? block.content.database_id
+                        : '';
+                    if (!dbId) return null;
+                    return (
+                      <div className="my-2">
+                        <DatabaseView
+                          databaseId={dbId}
+                          allPages={allPages}
+                          onOpenPage={onSelectPage}
+                        />
+                      </div>
+                    );
+                  })()}
+
                   {block.type === 'kanban' && (
                     <div className="my-1.5">
                       <KanbanBlock
@@ -1628,7 +1935,6 @@ export function PageEditor({
         )}
       </div>
 
-      {/* Bottom add block prompt */}
       <div className="mt-6 flex items-center gap-3 pb-16">
         <button
           type="button"
