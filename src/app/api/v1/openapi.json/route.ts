@@ -803,6 +803,45 @@ const OPENAPI_SPEC = {
         },
       },
     },
+    '/api/v1/databases/{id}/items': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: {
+        summary: 'Query items inside a project database page',
+        responses: { '200': { description: 'Database and matching item pages' } },
+      },
+      post: {
+        summary: 'Create a new item page inside a project database',
+        responses: { '201': { description: 'Created item page and optional blocks' } },
+      },
+    },
+    '/api/v1/databases/{id}/views': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { summary: 'List saved views for a database', responses: { '200': { description: 'Views list' } } },
+      post: { summary: 'Create a database view', responses: { '201': { description: 'Created view' } } },
+    },
+    '/api/v1/databases/{id}/views/{viewId}': {
+      parameters: [
+        { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        { name: 'viewId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+      ],
+      patch: { summary: 'Update a database view', responses: { '200': { description: 'Updated view' } } },
+      delete: { summary: 'Delete a database view', responses: { '200': { description: 'Deleted' } } },
+    },
+    '/api/v1/pages/{id}/properties': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      patch: { summary: 'Patch typed properties on a database item page', responses: { '200': { description: 'Updated page' } } },
+    },
+    '/api/v1/activity': {
+      get: { summary: 'List recent human and AI agent activity log entries', responses: { '200': { description: 'Activity entries' } } },
+    },
+    '/api/v1/oauth/clients': {
+      get: { summary: 'List OAuth 2.1 clients (human session only)', security: [{ sessionCookie: [] }], responses: { '200': { description: 'OAuth clients' } } },
+      post: { summary: 'Create an OAuth 2.1 client_id and client_secret (human session only)', security: [{ sessionCookie: [] }], responses: { '201': { description: 'Created OAuth client' } } },
+    },
+    '/api/v1/oauth/clients/{id}': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      delete: { summary: 'Revoke/delete an OAuth 2.1 client (human session only)', security: [{ sessionCookie: [] }], responses: { '200': { description: 'Deleted' } } },
+    },
     '/api/v1/openapi.json': {
       get: {
         summary: 'Get OpenAPI 3.1.0 specification',
