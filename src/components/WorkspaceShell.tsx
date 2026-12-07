@@ -1745,9 +1745,23 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
 
               {settingsTab === 'oauth' && (
                 <>
-                  <p className="n-muted text-[11.5px]">
-                    Discovery: <code className="font-mono">{origin}/.well-known/oauth-protected-resource</code>
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="n-muted text-[11.5px]">
+                      Discovery: <code className="font-mono">{origin}/.well-known/oauth-protected-resource</code>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewOAuthName((prev) => prev || 'Gemini Web');
+                        setNewOAuthRedirects(
+                          'https://oauth-redirect.googleusercontent.com/r/*, https://oauth-redirect-sandbox.googleusercontent.com/r/*, https://gemini.google.com/app'
+                        );
+                      }}
+                      className="btn-press n-border n-hover rounded-[4px] border px-2 py-1 text-[11px] font-medium"
+                    >
+                      Use Gemini Web preset
+                    </button>
+                  </div>
                   <form
                     onSubmit={(e) => void handleCreateOAuthClient(e)}
                     className="grid grid-cols-1 gap-2 sm:grid-cols-3"
