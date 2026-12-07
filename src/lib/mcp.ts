@@ -23,21 +23,27 @@ import {
   isTextEditableFile,
   type AuthContext,
   type BlockType,
+  type DatabaseFilter,
+  type DatabaseSort,
 } from './types';
 import {
   addBlocks,
   applyTemplate,
+  createDatabaseItem,
   createPage,
   createPagesBulk,
   deleteBlock,
   deletePage,
   getPageWithBlocks,
+  listActivity,
   listPages,
   listReminders,
+  queryDatabaseItems,
   reorderBlocks,
   searchWorkspace,
   updateBlock,
   updatePage,
+  updatePageProperties,
 } from './workspace';
 
 export type JsonRpcId = string | number | null;
@@ -93,6 +99,10 @@ export interface McpServices {
   downloadFileBuffer?: typeof downloadFileBuffer;
   editFile?: typeof editFile;
   deleteFile?: typeof deleteFile;
+  queryDatabaseItems?: typeof queryDatabaseItems;
+  createDatabaseItem?: typeof createDatabaseItem;
+  updatePageProperties?: typeof updatePageProperties;
+  listActivity?: typeof listActivity;
 }
 
 type ResolvedMcpServices = Required<McpServices>;
@@ -347,6 +357,59 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       required: ['file_id'],
     },
   },
+  {
+    name: 'query_database',
+    description: 'Query items inside a project database page with optional filters, sorts, and search.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        database_id: { type: 'string' },
+        filters: { type: 'array', items: { type: 'object' } },
+        sorts: { type: 'array', items: { type: 'object' } },
+        search: { type: 'string' },
+        limit: { type: 'number' },
+      },
+      required: ['database_id'],
+    },
+  },
+  {
+    name: 'create_database_item',
+    description: 'Create a new item page inside a project database with typed properties and optional blocks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        database_id: { type: 'string' },
+        title: { type: 'string' },
+        icon: { type: ['string', 'null'] },
+        properties: { type: 'object' },
+        blocks: { type: 'array', items: BLOCK_INPUT_SCHEMA },
+      },
+      required: ['database_id', 'title'],
+    },
+  },
+  {
+    name: 'update_item_properties',
+    description: 'Atomically patch typed properties on a database item page without rewriting blocks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string' },
+        properties: { type: 'object' },
+      },
+      required: ['page_id', 'properties'],
+    },
+  },
+  {
+    name: 'list_activity',
+    description: 'List recent human and AI agent mutations from the workspace activity log.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        entity_id: { type: 'string' },
+        limit: { type: 'number' },
+      },
+    },
+  },
 ];
 
 function resolveServices(overrides?: McpServices): ResolvedMcpServices {
@@ -370,6 +433,10 @@ function resolveServices(overrides?: McpServices): ResolvedMcpServices {
     downloadFileBuffer: overrides?.downloadFileBuffer ?? downloadFileBuffer,
     editFile: overrides?.editFile ?? editFile,
     deleteFile: overrides?.deleteFile ?? deleteFile,
+    queryDatabaseItems: overrides?.queryDatabaseItems ?? queryDatabaseItems,
+    createDatabaseItem: overrides?.createDatabaseItem ?? createDatabaseItem,
+    updatePageProperties: overrides?.updatePageProperties ?? updatePageProperties,
+    listActivity: overrides?.listActivity ?? listActivity,
   };
 }
 
@@ -692,6 +759,61 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     await services.deleteFile(fileId);
     return { ok: true };
   },
+
+  query_database: async (args, _auth, services) => {
+    const databaseId = requiredNonEmptyString(args, 'database_id');
+    const search = optionalString(args, 'search');
+    const limit = optionalNumber(args, 'limit');
+    const filters = Array.isArray(args.filters) ? (args.filters as DatabaseFilter[]) : undefined;
+    const sorts = Array.isArray(args.sorts) ? (args.sorts as DatabaseSort[]) : undefined;
+    return services.queryDatabaseItems(databaseId, { filters, sorts, search, limit });
+  },
+
+  create_database_item: async (args, auth, services) => {
+    const databaseId = requiredNonEmptyString(args, 'database_id');
+    const title = requiredNonEmptyString(args, 'title');
+    const icon = optionalNullableString(args, 'icon');
+    const properties = isPlainObject(args.properties) ? args.properties : undefined;
+    const blocks = Array.isArray(args.blocks)
+      ? args.blocks.map((raw, idx) => {
+          if (!isPlainObject(raw)) {
+            throw new HttpError(400, `blocks[${idx}] must be an object`, 'VALIDATION_ERROR');
+          }
+          const type = requiredNonEmptyString(raw, 'type') as BlockType;
+          if (!BLOCK_TYPE_SET.has(type)) {
+            throw new HttpError(400, `Unknown block type: ${type}`, 'INVALID_BLOCK_TYPE');
+          }
+          return {
+            type,
+            content: isPlainObject(raw.content) ? raw.content : {},
+            position: optionalNumber(raw, 'position'),
+          };
+        })
+      : undefined;
+    return services.createDatabaseItem(databaseId, {
+      title,
+      icon,
+      properties,
+      blocks,
+      actor: auth.actor,
+    });
+  },
+
+  update_item_properties: async (args, auth, services) => {
+    const pageId = requiredNonEmptyString(args, 'page_id');
+    if (!isPlainObject(args.properties)) {
+      throw new HttpError(400, 'Field "properties" must be an object', 'VALIDATION_ERROR');
+    }
+    const page = await services.updatePageProperties(pageId, args.properties, auth.actor);
+    return { page };
+  },
+
+  list_activity: async (args, _auth, services) => {
+    const entityId = optionalString(args, 'entity_id');
+    const limit = optionalNumber(args, 'limit');
+    const entries = await services.listActivity({ entity_id: entityId, limit });
+    return { entries };
+  },
 };
 
 function wrapToolResult(payload: unknown, isError = false) {
@@ -701,9 +823,6 @@ function wrapToolResult(payload: unknown, isError = false) {
   };
 }
 
-/**
- * Dispatches a single JSON-RPC 2.0 MCP request; returns null for notifications.
- */
 export async function handleMcpRequest(
   payload: unknown,
   auth: AuthContext,
@@ -737,7 +856,6 @@ export async function handleMcpRequest(
     return jsonRpcError(idForError, -32600, 'Invalid Request');
   }
 
-  // Notifications carry no id and expect no JSON-RPC response body.
   if (!hasId) {
     return null;
   }
@@ -830,9 +948,6 @@ export async function handleMcpRequest(
   return jsonRpcError(id, -32601, `Method not found: ${method}`);
 }
 
-/**
- * Handles a stateless Streamable HTTP MCP POST request with authentication and JSON parse errors.
- */
 export async function handleMcpHttpPost(
   req: Request,
   deps?: {
@@ -858,6 +973,18 @@ export async function handleMcpHttpPost(
 
     return Response.json(response);
   } catch (err) {
+    if (err instanceof HttpError && err.status === 401) {
+      const origin = new URL(req.url).origin;
+      return Response.json(
+        { error: err.message, code: err.code },
+        {
+          status: 401,
+          headers: {
+            'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+          },
+        }
+      );
+    }
     return jsonError(err);
   }
 }
