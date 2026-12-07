@@ -6,12 +6,14 @@ import { getBrowserClient } from '@/lib/supabase-browser';
 import {
   isTextEditableFile,
   type ApiKeyRecord,
+  type OAuthClientRecord,
   type Block,
   type FileRecord,
   type Page,
   type ReminderContent,
 } from '@/lib/types';
 import { formatFileSize, TextFileEditorModal, uploadFileViaSignedUrl } from './FileBlock';
+import { NotionImportModal } from './NotionImportModal';
 import { PageEditor } from './PageEditor';
 
 interface ReminderItem {
@@ -131,6 +133,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [uploadingDrawerFile, setUploadingDrawerFile] = useState(false);
 
   const [keysModalOpen, setKeysModalOpen] = useState(false);
+  const [notionImportOpen, setNotionImportOpen] = useState(false);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -138,6 +141,13 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState(false);
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
+  const [oauthClients, setOauthClients] = useState<OAuthClientRecord[]>([]);
+  const [newOAuthName, setNewOAuthName] = useState('');
+  const [newOAuthRedirects, setNewOAuthRedirects] = useState('');
+  const [createdOAuthCreds, setCreatedOAuthCreds] = useState<{
+    client_id: string;
+    client_secret: string | null;
+  } | null>(null);
   const [newKeyName, setNewKeyName] = useState('');
   const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
@@ -432,7 +442,10 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'blocks' }, (payload) => {
-        scheduleRemindersReload();
+        const newRow = payload.new as { page_id?: string; type?: string } | null;
+        if (payload.eventType === 'DELETE' || newRow?.type === 'reminder') {
+          scheduleRemindersReload();
+        }
         const currentId = activePageIdRef.current;
         if (!currentId) return;
         if (payload.eventType === 'DELETE') {
@@ -440,10 +453,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           scheduleActivePageReload();
           return;
         }
-        const newRow = payload.new as { page_id?: string } | null;
         if (!newRow?.page_id || newRow.page_id === currentId) {
           scheduleActivePageReload();
         }
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'database_views' }, () => {
+        scheduleActivePageReload();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'files' }, () => {
         scheduleFilesReload();
@@ -467,14 +482,22 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   };
 
   const handleCreatePage = async (opts: { parentId?: string | null; isTemplate?: boolean } = {}) => {
+    const parentId = opts.parentId ?? null;
+    let maxPos = -1;
+    for (const p of pages) {
+      if ((p.parent_id ?? null) === parentId && p.position > maxPos) {
+        maxPos = p.position;
+      }
+    }
     try {
       const res = await fetch('/api/v1/pages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: opts.isTemplate ? 'Untitled Template' : 'Untitled',
-          parent_id: opts.parentId ?? null,
+          parent_id: parentId,
           is_template: Boolean(opts.isTemplate),
+          position: maxPos + 1,
         }),
       });
       if (!res.ok) {
@@ -597,18 +620,65 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const openApiKeysModal = async () => {
     setKeysModalOpen(true);
     setCreatedRawKey(null);
+    setCreatedOAuthCreds(null);
     setKeysLoading(true);
     try {
-      const res = await fetch('/api/v1/keys');
-      if (!res.ok) {
+      const [keysRes, oauthRes] = await Promise.all([
+        fetch('/api/v1/keys'),
+        fetch('/api/v1/oauth/clients'),
+      ]);
+      if (!keysRes.ok) {
         throw new Error('Failed to load API keys');
       }
-      const data = (await res.json()) as { keys: ApiKeyRecord[] };
+      const data = (await keysRes.json()) as { keys: ApiKeyRecord[] };
       setApiKeys(data.keys);
+      if (oauthRes.ok) {
+        const oData = (await oauthRes.json()) as { clients: OAuthClientRecord[] };
+        setOauthClients(oData.clients ?? []);
+      }
     } catch (err) {
       setShellError(err instanceof Error ? err.message : 'Failed to load API keys');
     } finally {
       setKeysLoading(false);
+    }
+  };
+
+  const handleCreateOAuthClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newOAuthName.trim()) return;
+    setKeysLoading(true);
+    try {
+      const redirectUris = newOAuthRedirects
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await fetch('/api/v1/oauth/clients', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newOAuthName.trim(), redirect_uris: redirectUris }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          client: OAuthClientRecord;
+          client_secret: string | null;
+        };
+        setOauthClients((prev) => [data.client, ...prev]);
+        setCreatedOAuthCreds({
+          client_id: data.client.client_id,
+          client_secret: data.client_secret,
+        });
+        setNewOAuthName('');
+        setNewOAuthRedirects('');
+      }
+    } finally {
+      setKeysLoading(false);
+    }
+  };
+
+  const handleRevokeOAuthClient = async (id: string) => {
+    const res = await fetch(`/api/v1/oauth/clients/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setOauthClients((prev) => prev.filter((c) => c.id !== id));
     }
   };
 
@@ -768,6 +838,14 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
               <p className="mt-1 truncate text-[11px] text-neutral-500">{userEmail}</p>
             </div>
             <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setNotionImportOpen(true)}
+                className="rounded border border-neutral-200 bg-white px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100"
+                title="Import from Notion (.zip)"
+              >
+                Import
+              </button>
               <button
                 type="button"
                 onClick={() => void openApiKeysModal()}
@@ -1484,6 +1562,80 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                   </pre>
                 </div>
 
+              <div className="space-y-3 border-t border-neutral-200 pt-4">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+                    MCP OAuth 2.1 Clients (`client_id` &amp; `client_secret`)
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-neutral-500">
+                    Discovery: <code className="font-mono">{origin}/.well-known/oauth-protected-resource</code>
+                  </p>
+                </div>
+
+                <form onSubmit={(e) => void handleCreateOAuthClient(e)} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <input
+                    type="text"
+                    value={newOAuthName}
+                    onChange={(e) => setNewOAuthName(e.target.value)}
+                    placeholder="Client name (e.g. Claude Web)"
+                    required
+                    className="rounded-lg border border-neutral-200 px-3 py-1.5 text-xs text-neutral-900 outline-none focus:border-neutral-400"
+                  />
+                  <input
+                    type="text"
+                    value={newOAuthRedirects}
+                    onChange={(e) => setNewOAuthRedirects(e.target.value)}
+                    placeholder="Redirect URIs (comma-separated)"
+                    className="rounded-lg border border-neutral-200 px-3 py-1.5 text-xs text-neutral-900 outline-none focus:border-neutral-400"
+                  />
+                  <button
+                    type="submit"
+                    disabled={keysLoading || !newOAuthName.trim()}
+                    className="rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+                  >
+                    Create OAuth Client
+                  </button>
+                </form>
+
+                {createdOAuthCreds && (
+                  <div className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs">
+                    <p className="font-semibold text-amber-900">
+                      Copy your OAuth credentials now — the secret will not be shown again:
+                    </p>
+                    <p className="font-mono text-[11px] text-neutral-900">
+                      client_id: {createdOAuthCreds.client_id}
+                    </p>
+                    {createdOAuthCreds.client_secret && (
+                      <p className="font-mono text-[11px] text-neutral-900">
+                        client_secret: {createdOAuthCreds.client_secret}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {oauthClients.length > 0 && (
+                  <div className="divide-y divide-neutral-100 rounded-lg border border-neutral-200">
+                    {oauthClients.map((c) => (
+                      <div key={c.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-medium text-neutral-900">{c.name}</p>
+                          <p className="truncate font-mono text-[11px] text-neutral-500">
+                            {c.client_id}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeOAuthClient(c.id)}
+                          className="shrink-0 rounded border border-red-200 px-2.5 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
                 <div>
                   <div className="mb-1 flex items-center justify-between">
                     <span className="text-xs font-semibold text-neutral-800">
@@ -1506,6 +1658,17 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           </div>
         </div>
       )}
+
+      <NotionImportModal
+        open={notionImportOpen}
+        onClose={() => setNotionImportOpen(false)}
+        onImported={async (firstPageId) => {
+          await Promise.all([loadPages(), loadAllFiles(), loadReminders()]);
+          if (firstPageId) {
+            selectPage(firstPageId);
+          }
+        }}
+      />
 
       {/* Change Password Modal */}
       {passwordModalOpen && (
