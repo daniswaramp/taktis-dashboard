@@ -51,8 +51,8 @@ describe('isTextEditableFile', () => {
 });
 
 describe('validateBlockContent', () => {
-  it('exposes all 16 expected block types', () => {
-    assert.equal(BLOCK_TYPES.length, 16);
+  it('exposes all 17 expected block types', () => {
+    assert.equal(BLOCK_TYPES.length, 17);
     assert.ok(BLOCK_TYPES.includes('paragraph'));
     assert.ok(BLOCK_TYPES.includes('kanban'));
     assert.ok(BLOCK_TYPES.includes('reminder'));

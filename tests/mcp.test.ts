@@ -102,7 +102,7 @@ describe('MCP protocol lifecycle & discovery', () => {
     assert.equal(res, null);
   });
 
-  it('tools/list returns all 19 tools with valid JSON schemas', async () => {
+  it('tools/list returns all 23 tools with valid JSON schemas', async () => {
     const expectedNames = [
       'list_pages',
       'get_page',
@@ -123,9 +123,13 @@ describe('MCP protocol lifecycle & discovery', () => {
       'read_file',
       'edit_file',
       'delete_file',
+      'query_database',
+      'create_database_item',
+      'update_item_properties',
+      'list_activity',
     ];
 
-    assert.equal(MCP_TOOLS.length, 19);
+    assert.equal(MCP_TOOLS.length, 23);
 
     const res = await handleMcpRequest(
       { jsonrpc: '2.0', id: 2, method: 'tools/list' },
@@ -133,7 +137,7 @@ describe('MCP protocol lifecycle & discovery', () => {
     );
     assert.ok(res && 'result' in res);
     const { tools } = res.result as { tools: typeof MCP_TOOLS };
-    assert.equal(tools.length, 19);
+    assert.equal(tools.length, 23);
     assert.deepEqual(
       tools.map((t) => t.name),
       expectedNames
@@ -258,7 +262,6 @@ describe('MCP tools/call execution', () => {
     assert.ok(uploads[1].buffer.equals(binaryBytes));
     assert.equal(uploads[1].mime_type, 'image/png');
 
-    // Missing both
     const missingContentRes = await handleMcpRequest(
       {
         jsonrpc: '2.0',
@@ -275,7 +278,6 @@ describe('MCP tools/call execution', () => {
     assert.ok(missingContentRes && 'error' in missingContentRes);
     assert.equal(missingContentRes.error.code, -32602);
 
-    // Providing both
     const bothContentRes = await handleMcpRequest(
       {
         jsonrpc: '2.0',
