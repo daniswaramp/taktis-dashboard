@@ -2,6 +2,16 @@ import { jsonError } from '@/lib/auth';
 import { readJsonObject } from '@/lib/http';
 import { createOAuthClient } from '@/lib/oauth';
 
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
+export async function OPTIONS(): Promise<Response> {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
 export async function POST(req: Request): Promise<Response> {
   try {
     const body = await readJsonObject(req);
@@ -36,7 +46,7 @@ export async function POST(req: Request): Promise<Response> {
         grant_types: client.grant_types,
         token_endpoint_auth_method: authMethod,
       },
-      { status: 201 }
+      { status: 201, headers: CORS_HEADERS }
     );
   } catch (err) {
     return jsonError(err);

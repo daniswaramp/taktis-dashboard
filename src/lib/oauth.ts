@@ -254,6 +254,18 @@ export async function deleteOAuthClient(
   }
 }
 
+export function matchesRedirectUri(registeredUri: string, requestedUri: string): boolean {
+  if (registeredUri === requestedUri) return true;
+  if (!registeredUri.endsWith('/*')) return false;
+  try {
+    const regUrl = new URL(registeredUri.slice(0, -1));
+    const reqUrl = new URL(requestedUri);
+    return regUrl.origin === reqUrl.origin && reqUrl.pathname.startsWith(regUrl.pathname);
+  } catch {
+    return false;
+  }
+}
+
 export async function createAuthorizationCode(
   input: {
     client_id: string;
@@ -272,7 +284,10 @@ export async function createAuthorizationCode(
   if (!client.grant_types.includes('authorization_code')) {
     throw new HttpError(400, 'Client is not authorized for authorization_code grant', 'UNAUTHORIZED_CLIENT');
   }
-  if (client.redirect_uris.length > 0 && !client.redirect_uris.includes(input.redirect_uri)) {
+  if (
+    client.redirect_uris.length > 0 &&
+    !client.redirect_uris.some((pattern) => matchesRedirectUri(pattern, input.redirect_uri))
+  ) {
     throw new HttpError(400, 'redirect_uri does not match registered URIs', 'INVALID_REQUEST');
   }
 
@@ -472,4 +487,20 @@ export async function verifyOAuthAccessToken(
     user_email: tokenRow.user_email,
     scope: tokenRow.scope,
   };
+}
+
+export async function revokeOAuthToken(
+  rawToken: string,
+  store: OAuthStore = createDefaultStore()
+): Promise<void> {
+  const hash = hashOAuthSecret(rawToken);
+  const byAccess = await store.findTokenByHash(hash);
+  if (byAccess && !byAccess.revoked_at) {
+    await store.revokeTokenById(byAccess.id);
+    return;
+  }
+  const byRefresh = await store.findTokenByRefreshHash(hash);
+  if (byRefresh && !byRefresh.revoked_at) {
+    await store.revokeTokenById(byRefresh.id);
+  }
 }

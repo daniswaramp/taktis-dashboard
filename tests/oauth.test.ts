@@ -8,6 +8,8 @@ import {
   exchangeAuthorizationCode,
   exchangeClientCredentials,
   refreshOAuthToken,
+  matchesRedirectUri,
+  revokeOAuthToken,
   verifyOAuthAccessToken,
   type OAuthClientRow,
   type OAuthCodeRow,
@@ -121,6 +123,7 @@ describe('MCP OAuth 2.1 flows', () => {
     assert.ok(tokenPair.access_token.startsWith('sbo_'));
     assert.ok(tokenPair.refresh_token?.startsWith('sbr_'));
 
+    // Single-use code enforcement
     await assert.rejects(
       () =>
         exchangeAuthorizationCode(
@@ -136,6 +139,7 @@ describe('MCP OAuth 2.1 flows', () => {
       (err: unknown) => err instanceof HttpError && err.status === 400
     );
 
+    // Authenticate request with sbo_ token
     const req = new Request('https://taktis.example.com/api/mcp', {
       headers: { Authorization: `Bearer ${tokenPair.access_token}` },
     });
@@ -145,6 +149,7 @@ describe('MCP OAuth 2.1 flows', () => {
     assert.equal(authCtx.kind, 'oauth');
     assert.equal(authCtx.actor, 'Claude MCP (danis@taktis.id)');
 
+    // Refresh token rotation revokes old token
     const rotated = await refreshOAuthToken(
       {
         refresh_token: tokenPair.refresh_token!,
@@ -180,5 +185,55 @@ describe('MCP OAuth 2.1 flows', () => {
       store
     );
     assert.ok(token.access_token.startsWith('sbo_'));
+  });
+
+  it('supports wildcard Google OAuth relay redirect URIs and token revocation', async () => {
+    const store = createMemoryOAuthStore();
+    assert.equal(
+      matchesRedirectUri(
+        'https://oauth-redirect.googleusercontent.com/r/*',
+        'https://oauth-redirect.googleusercontent.com/r/abc123'
+      ),
+      true
+    );
+    assert.equal(
+      matchesRedirectUri(
+        'https://oauth-redirect.googleusercontent.com/r/*',
+        'https://evil.example.com/r/abc123'
+      ),
+      false
+    );
+
+    const { client, client_secret } = await createOAuthClient(
+      {
+        name: 'Gemini Web',
+        redirect_uris: ['https://oauth-redirect.googleusercontent.com/r/*'],
+      },
+      'user:owner@example.com',
+      store
+    );
+
+    const code = await createAuthorizationCode(
+      {
+        client_id: client.client_id,
+        redirect_uri: 'https://oauth-redirect.googleusercontent.com/r/project-1',
+      },
+      'owner@example.com',
+      store
+    );
+
+    const tokens = await exchangeAuthorizationCode(
+      {
+        code,
+        client_id: client.client_id,
+        client_secret,
+        redirect_uri: 'https://oauth-redirect.googleusercontent.com/r/project-1',
+      },
+      store
+    );
+
+    assert.ok(await verifyOAuthAccessToken(tokens.access_token, store));
+    await revokeOAuthToken(tokens.access_token, store);
+    assert.equal(await verifyOAuthAccessToken(tokens.access_token, store), null);
   });
 });

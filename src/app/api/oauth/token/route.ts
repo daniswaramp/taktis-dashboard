@@ -6,6 +6,16 @@ import {
 } from '@/lib/oauth';
 import { HttpError } from '@/lib/types';
 
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+};
+
+export async function OPTIONS(): Promise<Response> {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
 function parseBasicAuth(req: Request): { client_id?: string; client_secret?: string } {
   const header = req.headers.get('authorization');
   if (!header || !header.toLowerCase().startsWith('basic ')) {
@@ -86,7 +96,7 @@ export async function POST(req: Request): Promise<Response> {
     }
 
     return Response.json(tokenResponse, {
-      headers: { 'Cache-Control': 'no-store', Pragma: 'no-cache' },
+      headers: { ...CORS_HEADERS, 'Cache-Control': 'no-store', Pragma: 'no-cache' },
     });
   } catch (err) {
     return jsonError(err);
