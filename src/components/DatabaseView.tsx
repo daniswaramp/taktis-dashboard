@@ -515,11 +515,11 @@ export function DatabaseView({
           })}
           {glideStyle.width > 0 && (
             <span
-              className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-current transition-all duration-200"
+              className="pointer-events-none absolute bottom-0 left-0 h-[2px] bg-current transition-[transform,width] duration-200"
               style={{
                 width: `${glideStyle.width}px`,
                 transform: `translateX(${glideStyle.left}px)`,
-                transitionTimingFunction: 'cubic-bezier(0.16, 1, 0.3, 1)',
+                transitionTimingFunction: 'var(--ease-out)',
               }}
             />
           )}
