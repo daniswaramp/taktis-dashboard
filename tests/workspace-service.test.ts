@@ -567,4 +567,60 @@ describe('workspace service: blocks, templates, reminders & search', () => {
       ['f-match']
     );
   });
+
+  it('addBlocks auto-links unlinked files and getPageWithBlocks hydrates files referenced by file blocks', async () => {
+    const { db, tables } = createFakeDb();
+    const page = await createPage({ title: 'Imported Assets', actor: 'u' }, db);
+
+    tables.files.push({
+      id: 'imported-file-1',
+      page_id: null,
+      block_id: null,
+      name: 'deck.pdf',
+      mime_type: 'application/pdf',
+      size_bytes: 128,
+      storage_path: 'abc/deck.pdf',
+      created_by: 'u',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    const added = await addBlocks(
+      page.id,
+      [{ type: 'file', content: { file_id: 'imported-file-1' } }],
+      'u',
+      db
+    );
+    assert.equal(tables.files[0].page_id, page.id);
+    assert.equal(tables.files[0].block_id, added[0].id);
+
+    // Even if page_id was null (legacy import), getPageWithBlocks still loads referenced file metadata
+    tables.files.push({
+      id: 'legacy-null-file',
+      page_id: null,
+      block_id: null,
+      name: 'logo.svg',
+      mime_type: 'image/svg+xml',
+      size_bytes: 64,
+      storage_path: 'def/logo.svg',
+      created_by: 'u',
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+    tables.blocks.push({
+      id: 'legacy-block-1',
+      page_id: page.id,
+      type: 'file',
+      position: 1,
+      content: { file_id: 'legacy-null-file' },
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    });
+
+    const loaded = await getPageWithBlocks(page.id, db);
+    assert.deepEqual(
+      loaded.files.map((f) => f.id).sort(),
+      ['imported-file-1', 'legacy-null-file']
+    );
+  });
 });

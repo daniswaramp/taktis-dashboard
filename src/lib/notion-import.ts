@@ -468,7 +468,12 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
 }
 
 function resolveRelativeZipPath(baseDir: string, href: string): string {
-  const rawHref = href.trim().replace(/^<|>$/g, '').split('#')[0].split('?')[0];
+  const rawHref = href
+    .trim()
+    .replace(/^<|>$/g, '')
+    .split('#')[0]
+    .split('?')[0]
+    .replace(/\\([()_\[\]])/g, '$1');
   let decodedHref = rawHref;
   try {
     decodedHref = decodeURIComponent(rawHref);
@@ -486,6 +491,45 @@ function resolveRelativeZipPath(baseDir: string, href: string): string {
     }
   }
   return parts.join('/');
+}
+
+function normalizeAttachmentPathKey(zipPath: string): string {
+  const segs = zipPath
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .normalize('NFC')
+    .split('/')
+    .filter(Boolean);
+  if (segs.length === 0) return '';
+  const dirs = segs.slice(0, -1).map((d) => stripNotionId(d).toLowerCase());
+  const file = segs[segs.length - 1].toLowerCase();
+  return [...dirs, file].join('/');
+}
+
+function matchAttachmentPath(
+  resolved: string,
+  knownAttachmentPaths?: Set<string>,
+  normalizedLookup?: Map<string, string>
+): string | null {
+  if (!knownAttachmentPaths) return resolved;
+  if (knownAttachmentPaths.has(resolved)) return resolved;
+  const normKey = normalizeAttachmentPathKey(resolved);
+  const direct = normalizedLookup?.get(normKey);
+  if (direct) return direct;
+
+  // Fallback when Notion markdown omits parent folder IDs or links relative from a sibling sub-folder.
+  const suffixSegs = normKey.split('/');
+  const fileLower = suffixSegs[suffixSegs.length - 1];
+  const parentLower = suffixSegs.length >= 2 ? suffixSegs[suffixSegs.length - 2] : null;
+  if (parentLower && normalizedLookup) {
+    const suffixTarget = `/${parentLower}/${fileLower}`;
+    for (const [candidateKey, originalPath] of normalizedLookup.entries()) {
+      if (candidateKey.endsWith(suffixTarget) || candidateKey === `${parentLower}/${fileLower}`) {
+        return originalPath;
+      }
+    }
+  }
+  return null;
 }
 
 function extractLeadingEmoji(text: string): { icon: string; rest: string } | null {
@@ -546,6 +590,13 @@ export function parseNotionMarkdownToBlocks(
 
   const blocks: ParsedBlockInput[] = [];
   const attachmentPaths: string[] = [];
+
+  const normalizedAttachmentLookup = new Map<string, string>();
+  if (opts.knownAttachmentPaths) {
+    for (const attPath of opts.knownAttachmentPaths) {
+      normalizedAttachmentLookup.set(normalizeAttachmentPathKey(attPath), attPath);
+    }
+  }
 
   let i = 0;
   if (lines[0]?.startsWith('# ')) {
@@ -692,6 +743,30 @@ export function parseNotionMarkdownToBlocks(
       continue;
     }
 
+    const bulletAttachMatch = trimmed.match(/^[-*]\s+(!?)\[([^\]]*)\]\((.+)\)$/);
+    if (bulletAttachMatch) {
+      const isImg = bulletAttachMatch[1] === '!';
+      const href = bulletAttachMatch[3].trim();
+      if (!/^https?:\/\//i.test(href) && (!isImg || /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(href) || !/\.(md|csv)$/i.test(href))) {
+        const resolved = resolveRelativeZipPath(opts.baseDir ?? '', href);
+        if (!/\.(md|csv)$/i.test(resolved)) {
+          const matchedAtt = matchAttachmentPath(
+            resolved,
+            opts.knownAttachmentPaths,
+            normalizedAttachmentLookup
+          );
+          if (matchedAtt) {
+            attachmentPaths.push(matchedAtt);
+            blocks.push({
+              type: 'file',
+              content: { file_id: null, _import_path: matchedAtt },
+            });
+            continue;
+          }
+        }
+      }
+    }
+
     const bulletMatch = trimmed.match(/^[-*]\s+(.*)$/);
     if (bulletMatch) {
       blocks.push({ type: 'bullet_list', content: { text: bulletMatch[1] } });
@@ -718,7 +793,7 @@ export function parseNotionMarkdownToBlocks(
       continue;
     }
 
-    const linkMatch = trimmed.match(/^(!?)\[([^\]]*)\]\(([^)]+)\)$/);
+    const linkMatch = trimmed.match(/^(!?)\[([^\]]*)\]\((.+)\)$/);
     if (linkMatch) {
       const isImage = linkMatch[1] === '!';
       const label = linkMatch[2].trim();
@@ -740,11 +815,16 @@ export function parseNotionMarkdownToBlocks(
           }
           continue;
         }
-        if (!opts.knownAttachmentPaths || opts.knownAttachmentPaths.has(resolved)) {
-          attachmentPaths.push(resolved);
+        const matchedAtt = matchAttachmentPath(
+          resolved,
+          opts.knownAttachmentPaths,
+          normalizedAttachmentLookup
+        );
+        if (matchedAtt) {
+          attachmentPaths.push(matchedAtt);
           blocks.push({
             type: 'file',
-            content: { file_id: null, _import_path: resolved },
+            content: { file_id: null, _import_path: matchedAtt },
           });
           continue;
         }

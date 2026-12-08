@@ -176,4 +176,25 @@ describe('Notion ZIP export importer', () => {
     assert.equal(plan.databases[0].items[0].properties.budget, 500);
     assert.equal(plan.databases[0].items[0].properties.status, 'active');
   });
+
+  it('matches attachment links containing parentheses, folder Notion IDs, and bullet-list attachments', () => {
+    const zipBytes = zipSync({
+      'Assets/Proposal Template (Standard TAKTIS) aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md': strToU8(
+        '# Proposal Template (Standard TAKTIS)\n\n[01._PROPOSAL_TEMPLATES.docx](Proposal%20Template%20(Standard%20TAKTIS)/01._PROPOSAL_TEMPLATES.docx)\n\n- ![Banner](Proposal%20Template%20(Standard%20TAKTIS)/banner.png)\n'
+      ),
+      'Assets/Proposal Template (Standard TAKTIS) aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/01._PROPOSAL_TEMPLATES.docx':
+        new Uint8Array([80, 75, 3, 4]),
+      'Assets/Proposal Template (Standard TAKTIS) aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/banner.png':
+        new Uint8Array([137, 80, 78, 71]),
+    });
+
+    const plan = buildNotionImportPlan(extractNotionZipEntries(zipBytes));
+    assert.equal(plan.pages.length, 1);
+    const page = plan.pages[0];
+    assert.equal(page.attachmentPaths.length, 2);
+    assert.deepEqual(
+      page.blocks.map((b) => b.type),
+      ['file', 'file']
+    );
+  });
 });

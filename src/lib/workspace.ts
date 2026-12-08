@@ -170,10 +170,32 @@ export async function getPageWithBlocks(
   assertNoDbError(blocksRes.error, 'Failed to load page blocks');
   assertNoDbError(filesRes.error, 'Failed to load page files');
 
+  const blocks = (blocksRes.data ?? []) as Block[];
+  const files = (filesRes.data ?? []) as FileRecord[];
+  const existingFileIds = new Set(files.map((f) => f.id));
+  const missingFileIds = Array.from(
+    new Set(
+      blocks
+        .filter((b) => b.type === 'file' && typeof b.content?.file_id === 'string')
+        .map((b) => String(b.content.file_id))
+        .filter((id) => id.length > 0 && !existingFileIds.has(id))
+    )
+  );
+
+  if (missingFileIds.length > 0) {
+    const { data: extraFiles, error: extraError } = await client
+      .from('files')
+      .select('*')
+      .in('id', missingFileIds);
+    if (!extraError && Array.isArray(extraFiles)) {
+      files.push(...(extraFiles as FileRecord[]));
+    }
+  }
+
   return {
     page,
-    blocks: (blocksRes.data ?? []) as Block[],
-    files: (filesRes.data ?? []) as FileRecord[],
+    blocks,
+    files,
   };
 }
 
@@ -545,6 +567,34 @@ export async function addBlocks(
 
   const inserted = (data ?? []) as Block[];
   inserted.sort((a, b) => a.position - b.position);
+
+  const fileBlockPairs = inserted
+    .filter((b) => b.type === 'file' && typeof b.content?.file_id === 'string' && b.content.file_id)
+    .map((b) => ({ blockId: b.id, fileId: String(b.content.file_id) }));
+
+  if (fileBlockPairs.length > 0) {
+    const fileIds = Array.from(new Set(fileBlockPairs.map((p) => p.fileId)));
+    const { data: unlinkedRows } = await client
+      .from('files')
+      .select('id, page_id')
+      .in('id', fileIds);
+    if (Array.isArray(unlinkedRows)) {
+      const unlinkedIds = new Set(
+        (unlinkedRows as Array<{ id: string; page_id: string | null }>)
+          .filter((r) => !r.page_id)
+          .map((r) => r.id)
+      );
+      for (const pair of fileBlockPairs) {
+        if (!unlinkedIds.has(pair.fileId)) continue;
+        unlinkedIds.delete(pair.fileId);
+        await client
+          .from('files')
+          .update({ page_id: pageId, block_id: pair.blockId })
+          .eq('id', pair.fileId);
+      }
+    }
+  }
+
   return inserted;
 }
 
