@@ -1639,7 +1639,9 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             <div className="n-border flex items-center justify-between border-b px-5 py-3">
               <div>
                 <h2 className="text-[14px] font-semibold">Settings &amp; AI Agent Access</h2>
-                <p className="n-muted text-[11.5px]">{userEmail}</p>
+                <p className="n-muted text-[11.5px]">
+                  {userEmail} · v{process.env.NEXT_PUBLIC_APP_VERSION ?? '1.0.0'}
+                </p>
               </div>
               <button
                 type="button"
