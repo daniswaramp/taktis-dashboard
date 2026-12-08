@@ -1,3 +1,12 @@
+import { getPublicOrigin } from '@/lib/mcp';
+
+const CORS_HEADERS = {
+  'Cache-Control': 'no-store',
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, MCP-Protocol-Version',
+};
+
 export function buildAuthorizationServerMetadata(origin: string) {
   return {
     issuer: origin,
@@ -13,16 +22,17 @@ export function buildAuthorizationServerMetadata(origin: string) {
       'client_secret_basic',
       'none',
     ],
-    scopes_supported: ['mcp'],
+    scopes_supported: ['mcp', 'openid', 'profile', 'email', 'claudeai'],
   };
 }
 
+export async function OPTIONS(): Promise<Response> {
+  return new Response(null, { status: 204, headers: CORS_HEADERS });
+}
+
 export async function GET(req: Request): Promise<Response> {
-  const origin = new URL(req.url).origin;
+  const origin = getPublicOrigin(req);
   return Response.json(buildAuthorizationServerMetadata(origin), {
-    headers: {
-      'Cache-Control': 'no-store',
-      'Access-Control-Allow-Origin': '*',
-    },
+    headers: CORS_HEADERS,
   });
 }

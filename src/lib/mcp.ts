@@ -68,6 +68,34 @@ export interface JsonRpcErrorResponse {
 
 export type JsonRpcResponse = JsonRpcSuccessResponse | JsonRpcErrorResponse;
 
+export type McpToolProfile = 'standard' | 'gemini';
+
+export const SUPPORTED_PROTOCOL_VERSIONS = [
+  '2025-11-25',
+  '2025-06-18',
+  '2025-03-26',
+  '2024-11-05',
+] as const;
+
+export const MCP_CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept, Mcp-Session-Id, MCP-Protocol-Version',
+  'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id, MCP-Protocol-Version',
+};
+
+export function getPublicOrigin(req: Request): string {
+  const fwdHost = req.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const host = fwdHost || req.headers.get('host')?.split(',')[0]?.trim();
+  if (host) {
+    const fwdProto = req.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+    const fallbackProto = new URL(req.url).protocol.replace(':', '');
+    const proto = fwdProto || fallbackProto || 'https';
+    return `${proto}://${host}`;
+  }
+  return new URL(req.url).origin;
+}
+
 export interface McpToolDefinition {
   name: string;
   description: string;
@@ -412,6 +440,172 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
 ];
 
+const GEMINI_BLOCK_CONTENT_SCHEMA = {
+  type: 'object',
+  description: 'Block content fields depending on block type (e.g. text, checked, title, body, icon, language, file_id, child_page_id, database_id).',
+  properties: {
+    text: { type: 'string' },
+    checked: { type: 'boolean' },
+    title: { type: 'string' },
+    body: { type: 'string' },
+    open: { type: 'boolean' },
+    icon: { type: 'string' },
+    language: { type: 'string' },
+    file_id: { type: 'string' },
+    child_page_id: { type: 'string' },
+    database_id: { type: 'string' },
+    view_id: { type: 'string' },
+    due_at: { type: 'string' },
+    completed: { type: 'boolean' },
+    note: { type: 'string' },
+  },
+};
+
+const GEMINI_DATABASE_PROPS_SCHEMA = {
+  type: 'object',
+  description: 'Database item property values keyed by property id, or pass property keys as a JSON object.',
+  properties: {
+    status: { type: 'string' },
+    priority: { type: 'string' },
+    assignee: { type: 'string' },
+    due_date: { type: 'string' },
+    url: { type: 'string' },
+    notes: { type: 'string' },
+    tags: { type: 'array', items: { type: 'string' } },
+  },
+};
+
+function sanitizeSchemaForGemini(node: unknown, propName?: string): unknown {
+  if (Array.isArray(node)) {
+    return node.map((item) => sanitizeSchemaForGemini(item));
+  }
+  if (!node || typeof node !== 'object') {
+    return node;
+  }
+
+  const record = node as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+
+  for (const [key, val] of Object.entries(record)) {
+    if (key === 'additionalProperties' || key === '$schema') {
+      continue;
+    }
+    if (key === 'type' && Array.isArray(val)) {
+      const nonNull = val.filter((v): v is string => typeof v === 'string' && v !== 'null');
+      out.type = nonNull[0] ?? 'string';
+      continue;
+    }
+    if (key === 'properties' && val && typeof val === 'object' && !Array.isArray(val)) {
+      const cleanProps: Record<string, unknown> = {};
+      for (const [pKey, pVal] of Object.entries(val as Record<string, unknown>)) {
+        cleanProps[pKey] = sanitizeSchemaForGemini(pVal, pKey);
+      }
+      out.properties = cleanProps;
+      continue;
+    }
+    out[key] = sanitizeSchemaForGemini(val, key === 'items' ? propName : undefined);
+  }
+
+  // Google Gemini FunctionDeclaration rejects OBJECT schemas with missing or empty properties.
+  if (out.type === 'object') {
+    const existingProps =
+      out.properties && typeof out.properties === 'object'
+        ? Object.keys(out.properties as Record<string, unknown>)
+        : [];
+    if (existingProps.length === 0) {
+      if (propName === 'content') {
+        return GEMINI_BLOCK_CONTENT_SCHEMA;
+      }
+      if (propName === 'properties') {
+        return GEMINI_DATABASE_PROPS_SCHEMA;
+      }
+      if (propName === 'filters') {
+        out.properties = {
+          property_id: { type: 'string' },
+          operator: {
+            type: 'string',
+            enum: ['equals', 'not_equals', 'contains', 'is_empty', 'is_not_empty', 'before', 'after'],
+          },
+          value: { type: 'string' },
+        };
+      } else if (propName === 'sorts') {
+        out.properties = {
+          property_id: { type: 'string' },
+          direction: { type: 'string', enum: ['asc', 'desc'] },
+        };
+      } else if (propName === 'pages') {
+        out.properties = {
+          title: { type: 'string' },
+          icon: { type: 'string' },
+          is_template: { type: 'boolean' },
+          blocks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', enum: [...BLOCK_TYPES] },
+                content: GEMINI_BLOCK_CONTENT_SCHEMA,
+                position: { type: 'number' },
+              },
+              required: ['type'],
+            },
+          },
+        };
+      }
+    }
+  }
+
+  return out;
+}
+
+const GEMINI_MCP_TOOLS: McpToolDefinition[] = MCP_TOOLS.map((tool) => ({
+  name: tool.name,
+  description: tool.description,
+  inputSchema: sanitizeSchemaForGemini(tool.inputSchema) as McpToolDefinition['inputSchema'],
+}));
+
+export function getMcpTools(profile: McpToolProfile = 'standard'): McpToolDefinition[] {
+  return profile === 'gemini' ? GEMINI_MCP_TOOLS : MCP_TOOLS;
+}
+
+export function resolveMcpToolProfile(
+  req: Request,
+  auth?: AuthContext,
+  explicit?: McpToolProfile
+): McpToolProfile {
+  if (explicit) return explicit;
+  try {
+    const url = new URL(req.url);
+    const param = (url.searchParams.get('profile') ?? url.searchParams.get('compat') ?? url.searchParams.get('client') ?? '').toLowerCase();
+    if (param === 'gemini') return 'gemini';
+    if (param === 'standard' || param === 'claude' || param === 'agy' || param === 'antigravity') {
+      return 'standard';
+    }
+    if (url.pathname.toLowerCase().endsWith('/gemini')) return 'gemini';
+  } catch {
+    // Ignore malformed URL.
+  }
+
+  const ua = req.headers.get('user-agent') ?? '';
+  if (/\b(gemini|google|vertex)\b/i.test(ua)) return 'gemini';
+  if (auth?.actor && /\bgemini\b/i.test(auth.actor)) return 'gemini';
+
+  return 'standard';
+}
+
+function parseMaybeObject(val: unknown, fieldName: string): Record<string, unknown> {
+  if (isPlainObject(val)) return val;
+  if (typeof val === 'string' && val.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(val);
+      if (isPlainObject(parsed)) return parsed;
+    } catch {
+      // Fall through to validation error.
+    }
+  }
+  throw new HttpError(400, `Field "${fieldName}" must be an object`, 'VALIDATION_ERROR');
+}
+
 function resolveServices(overrides?: McpServices): ResolvedMcpServices {
   return {
     listPages: overrides?.listPages ?? listPages,
@@ -592,13 +786,14 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     const rawType = optionalString(args, 'type');
     const type = rawType !== undefined ? assertValidBlockType(rawType) : undefined;
     const position = optionalNumber(args, 'position');
-    if (args.content !== undefined && args.content !== null && !isPlainObject(args.content)) {
-      throw new HttpError(400, 'Field "content" must be an object', 'INVALID_BLOCK_CONTENT');
-    }
+    const content =
+      args.content !== undefined && args.content !== null
+        ? parseMaybeObject(args.content, 'content')
+        : undefined;
 
     const block = await services.updateBlock(blockId, {
       type,
-      content: args.content,
+      content,
       position,
     });
     return { block };
@@ -773,7 +968,10 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     const databaseId = requiredNonEmptyString(args, 'database_id');
     const title = requiredNonEmptyString(args, 'title');
     const icon = optionalNullableString(args, 'icon');
-    const properties = isPlainObject(args.properties) ? args.properties : undefined;
+    const properties =
+      args.properties !== undefined && args.properties !== null
+        ? parseMaybeObject(args.properties, 'properties')
+        : undefined;
     const blocks = Array.isArray(args.blocks)
       ? args.blocks.map((raw, idx) => {
           if (!isPlainObject(raw)) {
@@ -801,10 +999,8 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
 
   update_item_properties: async (args, auth, services) => {
     const pageId = requiredNonEmptyString(args, 'page_id');
-    if (!isPlainObject(args.properties)) {
-      throw new HttpError(400, 'Field "properties" must be an object', 'VALIDATION_ERROR');
-    }
-    const page = await services.updatePageProperties(pageId, args.properties, auth.actor);
+    const props = parseMaybeObject(args.properties, 'properties');
+    const page = await services.updatePageProperties(pageId, props, auth.actor);
     return { page };
   },
 
@@ -826,7 +1022,8 @@ function wrapToolResult(payload: unknown, isError = false) {
 export async function handleMcpRequest(
   payload: unknown,
   auth: AuthContext,
-  services?: McpServices
+  services?: McpServices,
+  options?: { toolProfile?: McpToolProfile }
 ): Promise<JsonRpcResponse | null> {
   const idForError = extractIdOrNull(payload);
 
@@ -867,11 +1064,21 @@ export async function handleMcpRequest(
     if (params !== undefined && !isPlainObject(params)) {
       return jsonRpcError(id, -32602, 'Invalid params');
     }
+    const requestedVersion =
+      isPlainObject(params) && typeof params.protocolVersion === 'string'
+        ? params.protocolVersion.trim()
+        : '';
+    const negotiatedVersion = (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(
+      requestedVersion
+    )
+      ? requestedVersion
+      : '2025-03-26';
+
     return {
       jsonrpc: '2.0',
       id,
       result: {
-        protocolVersion: '2025-03-26',
+        protocolVersion: negotiatedVersion,
         capabilities: { tools: {} },
         serverInfo: { name: 'second-brain-mcp', version: '1.0.0' },
       },
@@ -889,7 +1096,11 @@ export async function handleMcpRequest(
     if (params !== undefined && !isPlainObject(params)) {
       return jsonRpcError(id, -32602, 'Invalid params');
     }
-    return { jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } };
+    return {
+      jsonrpc: '2.0',
+      id,
+      result: { tools: getMcpTools(options?.toolProfile ?? 'standard') },
+    };
   }
 
   if (method === 'tools/call') {
@@ -953,38 +1164,128 @@ export async function handleMcpHttpPost(
   deps?: {
     authenticate?: (req: Request) => Promise<AuthContext>;
     services?: McpServices;
+    toolProfile?: McpToolProfile;
+    resourceMetadataPath?: string;
   }
 ): Promise<Response> {
+  const origin = getPublicOrigin(req);
+  const metadataPath = deps?.resourceMetadataPath ?? '/.well-known/oauth-protected-resource';
+  const reqProtocolHeader = req.headers.get('mcp-protocol-version')?.trim();
+  const baseHeaders: Record<string, string> = {
+    ...MCP_CORS_HEADERS,
+    ...(reqProtocolHeader ? { 'MCP-Protocol-Version': reqProtocolHeader } : {}),
+  };
+
   try {
     const authenticate = deps?.authenticate ?? ((r: Request) => requireAuth(r));
     const auth = await authenticate(req);
+    const toolProfile = resolveMcpToolProfile(req, auth, deps?.toolProfile);
 
     let payload: unknown;
     try {
       payload = await req.json();
     } catch {
-      return Response.json(jsonRpcError(null, -32700, 'Parse error'), { status: 400 });
+      return Response.json(jsonRpcError(null, -32700, 'Parse error'), {
+        status: 400,
+        headers: baseHeaders,
+      });
     }
 
-    const response = await handleMcpRequest(payload, auth, deps?.services);
+    if (Array.isArray(payload)) {
+      if (payload.length === 0) {
+        return Response.json(jsonRpcError(null, -32600, 'Invalid Request'), {
+          status: 400,
+          headers: baseHeaders,
+        });
+      }
+      const batchResults = (
+        await Promise.all(
+          payload.map((entry) =>
+            handleMcpRequest(entry, auth, deps?.services, { toolProfile })
+          )
+        )
+      ).filter((r): r is JsonRpcResponse => r !== null);
+
+      if (batchResults.length === 0) {
+        return new Response(null, { status: 202, headers: baseHeaders });
+      }
+      return Response.json(batchResults, { headers: baseHeaders });
+    }
+
+    const response = await handleMcpRequest(payload, auth, deps?.services, { toolProfile });
     if (response === null) {
-      return new Response(null, { status: 202 });
+      return new Response(null, { status: 202, headers: baseHeaders });
     }
 
-    return Response.json(response);
+    const responseHeaders = { ...baseHeaders };
+    if (
+      'result' in response &&
+      isPlainObject(response.result) &&
+      typeof response.result.protocolVersion === 'string'
+    ) {
+      responseHeaders['MCP-Protocol-Version'] = response.result.protocolVersion;
+    }
+
+    return Response.json(response, { headers: responseHeaders });
   } catch (err) {
     if (err instanceof HttpError && err.status === 401) {
-      const origin = new URL(req.url).origin;
       return Response.json(
         { error: err.message, code: err.code },
         {
           status: 401,
           headers: {
-            'WWW-Authenticate': `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+            ...baseHeaders,
+            'WWW-Authenticate': `Bearer resource_metadata="${origin}${metadataPath}"`,
           },
         }
       );
     }
-    return jsonError(err);
+    const errRes = jsonError(err);
+    for (const [k, v] of Object.entries(MCP_CORS_HEADERS)) {
+      errRes.headers.set(k, v);
+    }
+    return errRes;
   }
+}
+
+export async function handleMcpHttpGet(
+  req?: Request,
+  opts?: { resourceMetadataPath?: string }
+): Promise<Response> {
+  if (req && !req.headers.get('authorization')?.trim()) {
+    const origin = getPublicOrigin(req);
+    const metadataPath = opts?.resourceMetadataPath ?? '/.well-known/oauth-protected-resource';
+    return Response.json(
+      { error: 'Authentication required', code: 'UNAUTHORIZED' },
+      {
+        status: 401,
+        headers: {
+          ...MCP_CORS_HEADERS,
+          'WWW-Authenticate': `Bearer resource_metadata="${origin}${metadataPath}"`,
+        },
+      }
+    );
+  }
+
+  return Response.json(
+    {
+      error: 'Method Not Allowed',
+      info: 'Stateless Streamable HTTP MCP transport; send JSON-RPC 2.0 requests via POST.',
+    },
+    {
+      status: 405,
+      headers: {
+        ...MCP_CORS_HEADERS,
+        Allow: 'POST',
+      },
+    }
+  );
+}
+
+export function handleMcpHttpDelete(): Response {
+  return new Response(null, { status: 204, headers: MCP_CORS_HEADERS });
+}
+
+export function handleMcpHttpOptions(): Response {
+  return new Response(null, { status: 204, headers: MCP_CORS_HEADERS });
 }

@@ -1,11 +1,21 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { getBrowserClient } from '@/lib/supabase-browser';
 
-export default function LoginPage() {
+function resolveSafeNextPath(rawNext: string | null): string {
+  if (!rawNext) return '/';
+  const trimmed = rawNext.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return '/';
+  }
+  return trimmed;
+}
+
+function LoginForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -28,7 +38,8 @@ export default function LoginPage() {
         return;
       }
 
-      router.push('/');
+      const nextPath = resolveSafeNextPath(searchParams.get('next'));
+      router.push(nextPath);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign in failed');
@@ -109,5 +120,19 @@ export default function LoginPage() {
         </form>
       </div>
     </main>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
+          <div className="text-xs text-neutral-500">Loading sign in…</div>
+        </main>
+      }
+    >
+      <LoginForm />
+    </Suspense>
   );
 }

@@ -1760,19 +1760,34 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                     <p className="n-muted text-[11.5px]">
                       Discovery: <code className="font-mono">{origin}/.well-known/oauth-protected-resource</code>
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setOauthError(null);
-                        setNewOAuthName((prev) => prev.trim() || 'Gemini Web');
-                        setNewOAuthRedirects(
-                          'https://oauth-redirect.googleusercontent.com/r/*, https://oauth-redirect-sandbox.googleusercontent.com/r/*, https://gemini.google.com/app'
-                        );
-                      }}
-                      className="btn-press n-border n-hover rounded-[4px] border px-2 py-1 text-[11px] font-medium"
-                    >
-                      Use Gemini Web preset
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOauthError(null);
+                          setNewOAuthName((prev) => prev.trim() || 'Gemini Web');
+                          setNewOAuthRedirects(
+                            'https://vertexaisearch.cloud.google.com/*, https://oauth-redirect.googleusercontent.com/r/*, https://oauth-redirect-sandbox.googleusercontent.com/r/*, https://gemini.google.com/*'
+                          );
+                        }}
+                        className="btn-press n-border n-hover rounded-[4px] border px-2 py-1 text-[11px] font-medium"
+                      >
+                        Use Gemini Web preset
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOauthError(null);
+                          setNewOAuthName((prev) => prev.trim() || 'Claude & Antigravity');
+                          setNewOAuthRedirects(
+                            'https://claude.ai/api/mcp/auth_callback, https://claude.com/api/mcp/auth_callback, http://localhost/*, http://127.0.0.1/*'
+                          );
+                        }}
+                        className="btn-press n-border n-hover rounded-[4px] border px-2 py-1 text-[11px] font-medium"
+                      >
+                        Use Claude / AGY preset
+                      </button>
+                    </div>
                   </div>
                   <form
                     onSubmit={(e) => void handleCreateOAuthClient(e)}
@@ -1875,6 +1890,18 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
 
               {settingsTab === 'snippets' && (
                 <div className="space-y-4">
+                  <div className="n-border n-muted space-y-1 rounded-[4px] border p-3 text-[11.5px]">
+                    <p>
+                      <strong className="text-neutral-900 dark:text-neutral-100">Claude / Antigravity MCP URL:</strong>{' '}
+                      <code className="font-mono">{origin}/api/mcp</code>{' '}
+                      (alias: <code className="font-mono">{origin}/mcp</code>)
+                    </p>
+                    <p>
+                      <strong className="text-neutral-900 dark:text-neutral-100">Gemini Web MCP URL:</strong>{' '}
+                      <code className="font-mono">{origin}/api/mcp/gemini</code>{' '}
+                      (atau <code className="font-mono">{origin}/api/mcp</code> dgn OAuth client bernama &ldquo;Gemini Web&rdquo;)
+                    </p>
+                  </div>
                   <div>
                     <div className="mb-1 flex items-center justify-between">
                       <span className="font-semibold">Streamable HTTP MCP Config (`/api/mcp`)</span>

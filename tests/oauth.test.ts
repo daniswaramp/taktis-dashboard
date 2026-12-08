@@ -255,4 +255,26 @@ describe('MCP OAuth 2.1 flows', () => {
     assert.ok(client_secret && client_secret.startsWith('mcps_'));
     assert.equal(client.redirect_uris.length, 3);
   });
+
+  it('matches Vertex AI Search Gemini callback and localhost ephemeral port wildcards for Antigravity/CLI', () => {
+    assert.equal(
+      matchesRedirectUri(
+        'https://vertexaisearch.cloud.google.com/*',
+        'https://vertexaisearch.cloud.google.com/oauth-redirect'
+      ),
+      true
+    );
+    assert.equal(
+      matchesRedirectUri('http://localhost/*', 'http://localhost:54321/callback'),
+      true
+    );
+    assert.equal(
+      matchesRedirectUri('http://127.0.0.1/*', 'http://127.0.0.1:49200/oauth/cb'),
+      true
+    );
+    assert.equal(
+      matchesRedirectUri('http://localhost/*', 'https://evil.example.com:54321/callback'),
+      false
+    );
+  });
 });

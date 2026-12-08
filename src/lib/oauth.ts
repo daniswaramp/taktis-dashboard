@@ -256,6 +256,28 @@ export async function deleteOAuthClient(
 
 export function matchesRedirectUri(registeredUri: string, requestedUri: string): boolean {
   if (registeredUri === requestedUri) return true;
+
+  // Support RFC 8252 ephemeral ports for localhost / 127.0.0.1 wildcards (e.g. Antigravity / CLI OAuth).
+  if (registeredUri.startsWith('http://localhost') || registeredUri.startsWith('http://127.0.0.1')) {
+    try {
+      const regNormalized = registeredUri.replace('://localhost:*', '://localhost').replace('://127.0.0.1:*', '://127.0.0.1');
+      const regUrl = new URL(regNormalized.endsWith('/*') ? regNormalized.slice(0, -1) : regNormalized);
+      const reqUrl = new URL(requestedUri);
+      const sameLoopbackHost =
+        reqUrl.protocol === 'http:' &&
+        (reqUrl.hostname === 'localhost' || reqUrl.hostname === '127.0.0.1') &&
+        regUrl.hostname === reqUrl.hostname;
+      if (sameLoopbackHost) {
+        if (regNormalized.endsWith('/')) {
+          return reqUrl.pathname.startsWith(regUrl.pathname);
+        }
+        return reqUrl.pathname === regUrl.pathname || registeredUri.includes('*');
+      }
+    } catch {
+      // Fall through to standard wildcard match.
+    }
+  }
+
   if (!registeredUri.endsWith('/*')) return false;
   try {
     const regUrl = new URL(registeredUri.slice(0, -1));
