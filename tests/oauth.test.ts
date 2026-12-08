@@ -236,4 +236,23 @@ describe('MCP OAuth 2.1 flows', () => {
     await revokeOAuthToken(tokens.access_token, store);
     assert.equal(await verifyOAuthAccessToken(tokens.access_token, store), null);
   });
+
+  it('generates client_id and client_secret for Gemini Web preset redirect URIs', async () => {
+    const store = createMemoryOAuthStore();
+    const { client, client_secret } = await createOAuthClient(
+      {
+        name: 'Gemini Web',
+        redirect_uris: [
+          'https://oauth-redirect.googleusercontent.com/r/*',
+          'https://oauth-redirect-sandbox.googleusercontent.com/r/*',
+          'https://gemini.google.com/app',
+        ],
+      },
+      'danis@taktis.id',
+      store
+    );
+    assert.ok(client.client_id.startsWith('mcp_'));
+    assert.ok(client_secret && client_secret.startsWith('mcps_'));
+    assert.equal(client.redirect_uris.length, 3);
+  });
 });

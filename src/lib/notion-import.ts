@@ -77,6 +77,27 @@ function guessMimeType(filename: string): string {
       return 'text/plain';
     case 'md':
       return 'text/markdown';
+    case 'html':
+    case 'htm':
+      return 'text/html';
+    case 'xml':
+      return 'application/xml';
+    case 'mp4':
+      return 'video/mp4';
+    case 'webm':
+      return 'video/webm';
+    case 'mp3':
+      return 'audio/mpeg';
+    case 'wav':
+      return 'audio/wav';
+    case 'zip':
+      return 'application/zip';
+    case 'docx':
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    case 'xlsx':
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    case 'pptx':
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     default:
       return 'application/octet-stream';
   }
@@ -87,7 +108,7 @@ export function extractNotionZipEntries(zipBytes: Uint8Array, depth = 0): Map<st
   const raw = unzipSync(zipBytes);
 
   for (const [rawPath, bytes] of Object.entries(raw)) {
-    const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '').normalize('NFC');
     if (!normalized || normalized.endsWith('/') || normalized.startsWith('__MACOSX/')) {
       continue;
     }
@@ -205,7 +226,6 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
 
   const properties: PropertyDefinition[] = [];
   const mappers: Array<{ col: string; def: PropertyDefinition }> = [];
-  const usedIds = new Set<string>();
 
   for (const col of columns) {
     if (col === titleColumn) continue;
@@ -281,17 +301,6 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
       }
     }
 
-    // Several columns can map to the same well-known id (status, priority,
-    // due_date) or slugify to the same id. Property ids must be unique, so
-    // fall back to the column's own id and then add a numeric suffix.
-    if (usedIds.has(def.id)) {
-      const base = id;
-      let candidate = base;
-      for (let n = 2; usedIds.has(candidate); n++) candidate = `${base}_${n}`;
-      def = { ...def, id: candidate };
-    }
-    usedIds.add(def.id);
-
     properties.push(def);
     mappers.push({ col, def });
   }
@@ -347,7 +356,14 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
 }
 
 function resolveRelativeZipPath(baseDir: string, href: string): string {
-  const cleanHref = decodeURIComponent(href.split('#')[0].split('?')[0]).replace(/\\/g, '/');
+  const rawHref = href.trim().replace(/^<|>$/g, '').split('#')[0].split('?')[0];
+  let decodedHref = rawHref;
+  try {
+    decodedHref = decodeURIComponent(rawHref);
+  } catch {
+    // Keep raw path when percent-encoding is malformed (e.g. literal "100%").
+  }
+  const cleanHref = decodedHref.replace(/\\/g, '/').normalize('NFC');
   const parts = baseDir ? baseDir.split('/').filter(Boolean) : [];
   for (const seg of cleanHref.split('/')) {
     if (!seg || seg === '.') continue;

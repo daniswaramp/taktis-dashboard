@@ -102,7 +102,7 @@ function createDefaultStore(): OAuthStore {
         .from('oauth_clients')
         .select('id, client_id, name, redirect_uris, grant_types, scopes, created_by, created_at')
         .order('created_at', { ascending: false });
-      if (error) throw new HttpError(500, 'Failed to list OAuth clients', 'DB_ERROR');
+      if (error) throw new HttpError(500, `Failed to list OAuth clients: ${error.message}`, 'DB_ERROR');
       return (data ?? []) as OAuthClientRecord[];
     },
     async insertClient(row) {
@@ -111,7 +111,7 @@ function createDefaultStore(): OAuthStore {
         .insert(row)
         .select('id, client_id, name, redirect_uris, grant_types, scopes, created_by, created_at')
         .single();
-      if (error || !data) throw new HttpError(500, 'Failed to create OAuth client', 'DB_ERROR');
+      if (error || !data) throw new HttpError(500, `Failed to create OAuth client: ${error?.message ?? 'unknown error'}`, 'DB_ERROR');
       return data as OAuthClientRecord;
     },
     async deleteClientById(id) {
