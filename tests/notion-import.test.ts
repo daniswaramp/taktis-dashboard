@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import {
+  buildCsvImportPlan,
   buildNotionImportPlan,
   extractNotionZipEntries,
   inferDatabaseSchemaFromRows,
+  normalizeNotionPathKey,
   parseCsv,
   parseNotionMarkdownToBlocks,
   stripNotionId,
@@ -115,5 +117,63 @@ describe('Notion ZIP export importer', () => {
     assert.equal(plan.attachments.get('Docs/100 final.html')?.mimeType, 'text/html');
     assert.equal(plan.attachments.get('Docs/100%raw.txt')?.mimeType, 'text/plain');
     assert.equal(plan.pages[0].attachmentPaths.length, 2);
+  });
+
+  it('prefers _all.csv, consumes database wrapper .md, parses <aside>, and resolves internal links', () => {
+    const zipBytes = zipSync({
+      'TAKTIS 429d928e771081da81fac7789be6259c.md': strToU8(
+        '# TAKTIS\n\n<aside>\n🎯\n\n**IT Solution Partner**\n</aside>\n\n[Client Projects](TAKTIS/Client%20Projects%20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md)\n\n[Marketing & Sales Plan]\n(TAKTIS/Marketing%20bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.md)\n'
+      ),
+      'TAKTIS/Marketing bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.md': strToU8('# Marketing\n\nLaunch campaign'),
+      'TAKTIS/Client Projects aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md': strToU8('# Client Projects'),
+      'TAKTIS/Client Projects aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.csv': strToU8('Name,Status\nFiltered Only,Done\n'),
+      'TAKTIS/Client Projects aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_all.csv': strToU8(
+        'Name,Status,Update Notes,Stage\nBlecet Rims,In Progress,Needs proposal,Discovery\nAlpha Web,Done,Launched,Closed\n'
+      ),
+    });
+
+    const plan = buildNotionImportPlan(extractNotionZipEntries(zipBytes));
+    assert.equal(plan.databases.length, 1);
+    assert.equal(plan.databases[0].items.length, 2);
+    assert.equal(plan.databases[0].items[0].title, 'Blecet Rims');
+    // Duplicate status/stage columns deduplicated and "Update Notes" kept as text rather than broken date
+    const ids = plan.databases[0].schema.properties.map((p) => p.id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.equal(plan.databases[0].items[0].properties.update_notes, 'Needs proposal');
+
+    // Wrapper .md for Client Projects must not create duplicate standalone page
+    assert.deepEqual(
+      plan.pages.map((p) => p.title),
+      ['TAKTIS', 'Marketing']
+    );
+    assert.equal(
+      normalizeNotionPathKey('TAKTIS 429d928e771081da81fac7789be6259c.md'),
+      normalizeNotionPathKey('TAKTIS')
+    );
+
+    const taktis = plan.pages[0];
+    assert.equal(taktis.blocks[0].type, 'callout');
+    assert.equal(taktis.blocks[0].content.icon, '🎯');
+    assert.equal(taktis.blocks[0].content.text, '**IT Solution Partner**');
+    assert.equal(taktis.blocks[1].type, 'child_page');
+    assert.equal(
+      taktis.blocks[1].content._import_page_path,
+      'TAKTIS/Client Projects aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_all.csv'
+    );
+    assert.equal(taktis.blocks[2].type, 'child_page');
+    assert.equal(
+      taktis.blocks[2].content._import_page_path,
+      'TAKTIS/Marketing bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.md'
+    );
+  });
+
+  it('supports semicolon CSV delimiters and standalone buildCsvImportPlan', () => {
+    const csv = 'Name;Status;Budget\nTask 1;Active;500\n';
+    const plan = buildCsvImportPlan('My Tracker 1234567890abcdef1234567890abcdef.csv', csv);
+    assert.equal(plan.databases.length, 1);
+    assert.equal(plan.databases[0].title, 'My Tracker');
+    assert.equal(plan.databases[0].items.length, 1);
+    assert.equal(plan.databases[0].items[0].properties.budget, 500);
+    assert.equal(plan.databases[0].items[0].properties.status, 'active');
   });
 });

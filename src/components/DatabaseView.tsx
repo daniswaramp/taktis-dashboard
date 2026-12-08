@@ -22,9 +22,11 @@ import {
   Search,
   Table2,
   Tag,
+  Upload,
   User,
   X,
 } from 'lucide-react';
+import { inferDatabaseSchemaFromRows, parseCsv } from '@/lib/notion-import';
 import type {
   ActivityLogEntry,
   DatabaseSchema,
@@ -128,6 +130,8 @@ export function DatabaseView({
   const [peekTab, setPeekTab] = useState<'details' | 'history'>('details');
   const [peekActivity, setPeekActivity] = useState<ActivityLogEntry[]>([]);
   const [loadingActivity, setLoadingActivity] = useState(false);
+  const [csvImportStatus, setCsvImportStatus] = useState<string | null>(null);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
 
   const tabBarRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -296,6 +300,72 @@ export function DatabaseView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [peekItem, statusProp, handlePatchProperty]);
 
+  const handleImportCsvFile = async (file: File | null) => {
+    if (!file) return;
+    setCsvImportStatus('Parsing CSV...');
+    try {
+      const csvText = await file.text();
+      const rows = parseCsv(csvText);
+      if (rows.length === 0) {
+        setCsvImportStatus('CSV has no data rows.');
+        return;
+      }
+
+      const { titleColumn, schema: inferredSchema, mapRowProperties } = inferDatabaseSchemaFromRows(rows);
+      const currentSchemaProps = schema.properties ?? [];
+      const existingById = new Map(currentSchemaProps.map((p) => [p.id, p]));
+      const mergedProps: PropertyDefinition[] = [...currentSchemaProps];
+      let schemaChanged = false;
+
+      for (const prop of inferredSchema.properties) {
+        if (!existingById.has(prop.id)) {
+          mergedProps.push(prop);
+          schemaChanged = true;
+        }
+      }
+
+      if (schemaChanged) {
+        setCsvImportStatus('Updating database columns...');
+        const patchRes = await fetch(`/api/v1/pages/${databaseId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            is_database: true,
+            database_schema: { properties: mergedProps },
+          }),
+        });
+        if (!patchRes.ok) {
+          throw new Error('Failed to merge CSV columns into database schema');
+        }
+      }
+
+      const validPropIds = new Set(mergedProps.map((p) => p.id));
+      for (let i = 0; i < rows.length; i++) {
+        setCsvImportStatus(`Importing row ${i + 1}/${rows.length}...`);
+        const row = rows[i];
+        const title = (row[titleColumn] ?? '').trim() || 'Untitled';
+        const rawProps = mapRowProperties(row);
+        const filteredProps: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(rawProps)) {
+          if (validPropIds.has(k)) filteredProps[k] = v;
+        }
+        const itemRes = await fetch(`/api/v1/databases/${databaseId}/items`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, properties: filteredProps }),
+        });
+        if (!itemRes.ok) {
+          throw new Error(`Failed to import CSV row "${title}"`);
+        }
+      }
+
+      setCsvImportStatus(null);
+      await loadData();
+    } catch (err) {
+      setCsvImportStatus(err instanceof Error ? err.message : 'Failed to import CSV');
+    }
+  };
+
   const handleCreateItem = async (defaultProps: Record<string, unknown> = {}) => {
     const title = newItemTitle.trim() || 'New item';
     setNewItemTitle('');
@@ -399,19 +469,40 @@ export function DatabaseView({
     if (prop.type === 'multi_select') {
       const arr = Array.isArray(val) ? val.map(String) : [];
       return (
-        <input
-          type="text"
-          defaultValue={arr.join(', ')}
-          placeholder="tag1, tag2"
-          onBlur={(e) => {
-            const next = e.target.value
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean);
-            void handlePatchProperty(item.id, { [prop.id]: next });
-          }}
-          className="n-border w-28 rounded-[3px] border bg-transparent px-1.5 py-0.5 text-[12px] outline-none focus:border-[#2383E2]"
-        />
+        <div className="min-w-[140px]">
+          {arr.length > 0 && (
+            <div className="mb-1 flex flex-wrap gap-1">
+              {arr.map((tag) => {
+                const matched = prop.options?.find(
+                  (o) => o.id === tag || o.label.toLowerCase() === tag.toLowerCase()
+                );
+                return (
+                  <span
+                    key={tag}
+                    className={`rounded-[3px] px-1.5 py-0.5 text-[11px] font-medium ${getBadgeClass(
+                      matched?.color
+                    )}`}
+                  >
+                    {matched?.label ?? tag}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          <input
+            type="text"
+            defaultValue={arr.join(', ')}
+            placeholder="tag1, tag2"
+            onBlur={(e) => {
+              const next = e.target.value
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean);
+              void handlePatchProperty(item.id, { [prop.id]: next });
+            }}
+            className="n-border w-full min-w-[120px] rounded-[3px] border border-transparent bg-transparent px-1 py-0.5 text-[11.5px] outline-none hover:border-neutral-300 focus:border-[#2383E2]"
+          />
+        </div>
       );
     }
 
@@ -443,7 +534,7 @@ export function DatabaseView({
     const textVal = typeof val === 'string' ? val : '';
     if (prop.type === 'url') {
       return (
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-[140px] items-center gap-1.5">
           {textVal && <SiteFavicon url={textVal} />}
           <input
             type="url"
@@ -452,7 +543,7 @@ export function DatabaseView({
             onBlur={(e) =>
               void handlePatchProperty(item.id, { [prop.id]: e.target.value.trim() || null })
             }
-            className="w-28 rounded-[3px] border border-transparent bg-transparent px-1 py-0.5 text-[12px] underline decoration-neutral-300 underline-offset-2 outline-none hover:border-neutral-300 focus:border-[#2383E2]"
+            className="w-full min-w-[110px] rounded-[3px] border border-transparent bg-transparent px-1 py-0.5 text-[12px] underline decoration-neutral-300 underline-offset-2 outline-none hover:border-neutral-300 focus:border-[#2383E2]"
           />
           {textVal && (
             <a
@@ -477,7 +568,7 @@ export function DatabaseView({
         onBlur={(e) =>
           void handlePatchProperty(item.id, { [prop.id]: e.target.value.trim() || null })
         }
-        className="w-28 rounded-[3px] border border-transparent bg-transparent px-1.5 py-0.5 text-[12px] outline-none hover:border-neutral-300 focus:border-[#2383E2]"
+        className="w-full min-w-[140px] rounded-[3px] border border-transparent bg-transparent px-1.5 py-0.5 text-[12px] outline-none hover:border-neutral-300 focus:border-[#2383E2]"
       />
     );
   };
@@ -581,22 +672,51 @@ export function DatabaseView({
             <option value="due_date:asc">Due Date ↑</option>
             <option value="priority:desc">Priority ↓</option>
           </select>
+          <input
+            ref={csvInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            className="hidden"
+            onChange={(e) => {
+              const chosen = e.target.files?.[0] ?? null;
+              e.target.value = '';
+              void handleImportCsvFile(chosen);
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => csvInputRef.current?.click()}
+            title="Import rows & columns from a .csv file"
+            className="btn-press n-border n-muted n-hover inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-[12px]"
+          >
+            <Upload className="h-3 w-3" />
+            <span>Import CSV</span>
+          </button>
         </div>
       </div>
 
+      {csvImportStatus && (
+        <div className="n-border n-muted mb-2 rounded-[4px] border px-2.5 py-1.5 text-[12px]">
+          {csvImportStatus}
+        </div>
+      )}
+
       {viewType === 'table' && (
         <div key={activeView?.id ?? 'table'} className="anim-view n-border overflow-x-auto border-t">
-          <table className="w-full border-collapse text-left text-[13px]">
+          <table className="min-w-full border-collapse text-left text-[13px]">
             <thead>
               <tr className="n-border n-muted border-b text-[12px]">
-                <th className="n-border min-w-[220px] border-r px-2.5 py-1.5 font-normal">
+                <th className="n-border min-w-[240px] border-r px-3 py-2 font-normal">
                   <span className="inline-flex items-center gap-1.5">
                     <CaseSensitive className="h-3.5 w-3.5" />
                     <span>Title</span>
                   </span>
                 </th>
                 {schema.properties.map((prop) => (
-                  <th key={prop.id} className="n-border border-r px-2.5 py-1.5 font-normal last:border-r-0">
+                  <th
+                    key={prop.id}
+                    className="n-border min-w-[140px] whitespace-nowrap border-r px-3 py-2 font-normal last:border-r-0"
+                  >
                     <span className="inline-flex items-center gap-1.5">
                       <PropertyIcon type={prop.type} />
                       <span>{prop.name}</span>
@@ -606,6 +726,16 @@ export function DatabaseView({
               </tr>
             </thead>
             <tbody>
+              {filteredItems.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={1 + schema.properties.length}
+                    className="n-muted px-3 py-6 text-center text-xs"
+                  >
+                    No items yet — click <strong>New</strong> below or <strong>Import CSV</strong> above.
+                  </td>
+                </tr>
+              )}
               {filteredItems.map((item) => (
                 <tr
                   key={item.id}

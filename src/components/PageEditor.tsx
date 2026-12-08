@@ -85,6 +85,63 @@ function getBlockText(block: Block): string {
   return typeof val === 'string' ? val : '';
 }
 
+const INLINE_MD_RE = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*|\[[^\]]+\]\(https?:\/\/[^)]+\))/;
+
+function renderInlineMarkdownNodes(text: string): React.ReactNode {
+  const tokenRe = /\*\*([^*]+)\*\*|`([^`]+)`|\*([^*\n]+)\*|\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g;
+  const nodes: React.ReactNode[] = [];
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      nodes.push(text.slice(lastIdx, match.index));
+    }
+    if (match[1] !== undefined) {
+      nodes.push(
+        <strong key={`b-${key++}`} className="font-semibold">
+          {match[1]}
+        </strong>
+      );
+    } else if (match[2] !== undefined) {
+      nodes.push(
+        <code
+          key={`c-${key++}`}
+          className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[0.88em] text-rose-700"
+        >
+          {match[2]}
+        </code>
+      );
+    } else if (match[3] !== undefined) {
+      nodes.push(
+        <em key={`i-${key++}`} className="italic">
+          {match[3]}
+        </em>
+      );
+    } else if (match[4] !== undefined && match[5] !== undefined) {
+      nodes.push(
+        <a
+          key={`a-${key++}`}
+          href={match[5]}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="underline decoration-neutral-400 underline-offset-2 hover:text-[#2383E2]"
+        >
+          {match[4]}
+        </a>
+      );
+    }
+    lastIdx = match.index + match[0].length;
+  }
+
+  if (lastIdx < text.length) {
+    nodes.push(text.slice(lastIdx));
+  }
+  return nodes;
+}
+
 function AutoResizeTextarea({
   value,
   onChange,
@@ -107,30 +164,58 @@ function AutoResizeTextarea({
   ariaLabel?: string;
 }) {
   const localRef = useRef<HTMLTextAreaElement | null>(null);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     const el = localRef.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
+  }, [value, editing]);
+
+  const showPreview = !editing && value.length > 0 && INLINE_MD_RE.test(value);
 
   return (
-    <textarea
-      ref={(el) => {
-        localRef.current = el;
-        textareaRef?.(el);
-      }}
-      rows={1}
-      value={value}
-      onChange={onChange}
-      onKeyDown={onKeyDown}
-      onFocus={onFocus}
-      onBlur={onBlur}
-      placeholder={placeholder}
-      aria-label={ariaLabel}
-      className={`w-full resize-none overflow-hidden bg-transparent outline-none ${className ?? ''}`}
-    />
+    <div className="relative w-full">
+      {showPreview && (
+        <div
+          role="textbox"
+          aria-label={ariaLabel}
+          onClick={() => {
+            setEditing(true);
+            requestAnimationFrame(() => localRef.current?.focus());
+          }}
+          className={`w-full cursor-text whitespace-pre-wrap break-words ${className ?? ''}`}
+        >
+          {renderInlineMarkdownNodes(value)}
+        </div>
+      )}
+      <textarea
+        ref={(el) => {
+          localRef.current = el;
+          textareaRef?.(el);
+        }}
+        rows={1}
+        value={value}
+        onChange={onChange}
+        onKeyDown={onKeyDown}
+        onFocus={() => {
+          setEditing(true);
+          onFocus?.();
+        }}
+        onBlur={() => {
+          setEditing(false);
+          onBlur?.();
+        }}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        className={
+          showPreview
+            ? 'pointer-events-none absolute left-0 top-0 h-px w-px overflow-hidden opacity-0'
+            : `w-full resize-none overflow-hidden bg-transparent outline-none ${className ?? ''}`
+        }
+      />
+    </div>
   );
 }
 
@@ -189,6 +274,7 @@ export function PageEditor({
   const [uploadingBanner, setUploadingBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [fullWidth, setFullWidth] = useState(false);
 
   const blocksRef = useRef(blocks);
   blocksRef.current = blocks;
@@ -220,6 +306,15 @@ export function PageEditor({
     setTemplatePicker(null);
     setConfirmDeletePage(false);
     setErrorBanner(null);
+
+    try {
+      const saved = window.localStorage.getItem(`sb:fullwidth:${page.id}`);
+      if (saved === '1') setFullWidth(true);
+      else if (saved === '0') setFullWidth(false);
+      else setFullWidth(Boolean(page.is_database));
+    } catch {
+      setFullWidth(Boolean(page.is_database));
+    }
 
     const timers = blockTimersRef.current;
     const pendingBlocks = pendingBlockPatchesRef.current;
@@ -1073,7 +1168,9 @@ export function PageEditor({
           void handlePageLevelFileDrop(e.dataTransfer.files);
         }
       }}
-      className="relative mx-auto flex min-h-full w-full max-w-4xl flex-col px-6 py-8 sm:px-12"
+      className={`relative mx-auto flex min-h-full w-full flex-col py-8 transition-[max-width,padding] duration-150 ${
+        fullWidth ? 'max-w-none px-4 sm:px-8' : 'max-w-4xl px-6 sm:px-12'
+      }`}
     >
       <input
         ref={slashFileInputRef}
@@ -1126,6 +1223,27 @@ export function PageEditor({
           {saveStatus === 'saved' && (
             <span className="text-[11px] text-neutral-400">Saved</span>
           )}
+          <button
+            type="button"
+            aria-pressed={fullWidth}
+            title="Toggle full width (Fit to width)"
+            onClick={() => {
+              const next = !fullWidth;
+              setFullWidth(next);
+              try {
+                window.localStorage.setItem(`sb:fullwidth:${page.id}`, next ? '1' : '0');
+              } catch {
+                // Ignore storage errors.
+              }
+            }}
+            className={`rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+              fullWidth
+                ? 'border-neutral-900 bg-neutral-900 text-white'
+                : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100'
+            }`}
+          >
+            {fullWidth ? 'Fit to width ✓' : 'Fit to width'}
+          </button>
           <button
             type="button"
             onClick={() => void toggleTemplateFlag()}

@@ -1,8 +1,10 @@
 import { jsonError, requireAuth } from '@/lib/auth';
 import { uploadFileBuffer } from '@/lib/files';
 import {
+  buildCsvImportPlan,
   buildNotionImportPlan,
   extractNotionZipEntries,
+  normalizeNotionPathKey,
   stripNotionId,
   type ParsedBlockInput,
 } from '@/lib/notion-import';
@@ -16,12 +18,21 @@ import {
 
 function resolveBlocks(
   blocks: ParsedBlockInput[],
-  uploadedFileIds: Map<string, string>
+  uploadedFileIds: Map<string, string>,
+  importedPageIds: Map<string, string>
 ): Array<{ type: BlockType; content: Record<string, unknown> }> {
   return blocks.map((b) => {
     if (b.type === 'file' && typeof b.content._import_path === 'string') {
       const fileId = uploadedFileIds.get(b.content._import_path) ?? null;
       return { type: 'file', content: { file_id: fileId } };
+    }
+    if (b.type === 'child_page' && typeof b.content._import_page_path === 'string') {
+      const childPageId = importedPageIds.get(b.content._import_page_path);
+      if (childPageId) {
+        return { type: 'child_page', content: { child_page_id: childPageId } };
+      }
+      const label = typeof b.content._label === 'string' ? b.content._label : 'Linked page';
+      return { type: 'paragraph', content: { text: label } };
     }
     return { type: b.type, content: b.content };
   });
@@ -44,9 +55,10 @@ export async function POST(req: Request): Promise<Response> {
     const rootParentId =
       typeof parentIdRaw === 'string' && parentIdRaw.trim() ? parentIdRaw.trim() : null;
 
-    const zipBytes = new Uint8Array(await file.arrayBuffer());
-    const entries = extractNotionZipEntries(zipBytes);
-    const plan = buildNotionImportPlan(entries);
+    const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const plan = file.name.toLowerCase().endsWith('.csv')
+      ? buildCsvImportPlan(file.name, new TextDecoder().decode(rawBytes))
+      : buildNotionImportPlan(extractNotionZipEntries(rawBytes));
 
     const uploadedFileIds = new Map<string, string>();
     for (const [attPath, att] of plan.attachments.entries()) {
@@ -63,7 +75,8 @@ export async function POST(req: Request): Promise<Response> {
     const folderPageIds = new Map<string, string>();
     const ensureFolder = async (folderPath: string | null): Promise<string | null> => {
       if (!folderPath) return rootParentId;
-      const existing = folderPageIds.get(folderPath);
+      const normKey = normalizeNotionPathKey(folderPath);
+      const existing = folderPageIds.get(normKey) ?? folderPageIds.get(folderPath);
       if (existing) return existing;
 
       const parentDir = folderPath.includes('/')
@@ -78,10 +91,17 @@ export async function POST(req: Request): Promise<Response> {
         actor: auth.actor,
       });
       folderPageIds.set(folderPath, created.id);
+      if (normKey) folderPageIds.set(normKey, created.id);
       return created.id;
     };
 
     const rootPageIds: string[] = [];
+    const importedPageIds = new Map<string, string>();
+    const createdPages: Array<{ id: string; blocks: ParsedBlockInput[] }> = [];
+    const createdDatabases: Array<{
+      dbPageId: string;
+      items: typeof plan.databases[number]['items'];
+    }> = [];
     let pagesCreated = 0;
     let blocksCreated = 0;
     let databasesCreated = 0;
@@ -96,14 +116,13 @@ export async function POST(req: Request): Promise<Response> {
       pagesCreated++;
       if (parentId === rootParentId) rootPageIds.push(created.id);
 
-      const resolved = resolveBlocks(p.blocks, uploadedFileIds);
-      if (resolved.length > 0) {
-        const added = await addBlocks(created.id, resolved, auth.actor);
-        blocksCreated += added.length;
-      }
+      importedPageIds.set(p.id, created.id);
+      createdPages.push({ id: created.id, blocks: p.blocks });
 
       const folderKey = p.path.replace(/\.md$/i, '');
       folderPageIds.set(folderKey, created.id);
+      const normKey = normalizeNotionPathKey(p.path);
+      if (normKey) folderPageIds.set(normKey, created.id);
     }
 
     for (const db of plan.databases) {
@@ -120,6 +139,10 @@ export async function POST(req: Request): Promise<Response> {
       pagesCreated++;
       if (parentId === rootParentId) rootPageIds.push(dbPage.id);
 
+      importedPageIds.set(db.id, dbPage.id);
+      const dbNormKey = normalizeNotionPathKey(db.id);
+      if (dbNormKey) folderPageIds.set(dbNormKey, dbPage.id);
+
       await createDatabaseView(dbPage.id, { name: 'Table', view_type: 'table' });
       await createDatabaseView(dbPage.id, {
         name: 'Board',
@@ -127,9 +150,21 @@ export async function POST(req: Request): Promise<Response> {
         config: { group_by: db.schema.properties.find((pr) => pr.type === 'status')?.id ?? null },
       });
 
-      for (const item of db.items) {
-        const resolved = resolveBlocks(item.blocks, uploadedFileIds);
-        const createdItem = await createDatabaseItem(dbPage.id, {
+      createdDatabases.push({ dbPageId: dbPage.id, items: db.items });
+    }
+
+    for (const cp of createdPages) {
+      const resolved = resolveBlocks(cp.blocks, uploadedFileIds, importedPageIds);
+      if (resolved.length > 0) {
+        const added = await addBlocks(cp.id, resolved, auth.actor);
+        blocksCreated += added.length;
+      }
+    }
+
+    for (const cdb of createdDatabases) {
+      for (const item of cdb.items) {
+        const resolved = resolveBlocks(item.blocks, uploadedFileIds, importedPageIds);
+        const createdItem = await createDatabaseItem(cdb.dbPageId, {
           title: item.title,
           properties: item.properties,
           blocks: resolved,

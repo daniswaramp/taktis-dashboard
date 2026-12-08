@@ -3,6 +3,7 @@ import type { BlockType, DatabaseSchema, PropertyDefinition, PropertyOption } fr
 
 const NOTION_ID_SUFFIX_RE = /\s+[0-9a-f]{32}$/i;
 const NOTION_ALL_CSV_SUFFIX_RE = /(?:_all)?$/i;
+const NOTION_RELATION_URL_RE = /^(.+?)\s+\(https?:\/\/(?:www\.)?notion\.so\/[^)]+\)$/i;
 
 export interface ParsedBlockInput {
   type: BlockType;
@@ -51,6 +52,17 @@ export function stripNotionId(rawName: string): string {
   const withoutAll = withoutExt.replace(NOTION_ALL_CSV_SUFFIX_RE, '');
   const cleaned = withoutAll.replace(NOTION_ID_SUFFIX_RE, '').trim();
   return cleaned || 'Untitled';
+}
+
+/** Normalizes a Notion archive path by stripping extensions and 32-char IDs from every segment. */
+export function normalizeNotionPathKey(rawPath: string): string {
+  return rawPath
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .filter(Boolean)
+    .map((seg) => stripNotionId(seg).toLowerCase())
+    .join('/');
 }
 
 function guessMimeType(filename: string): string {
@@ -125,8 +137,43 @@ export function extractNotionZipEntries(zipBytes: Uint8Array, depth = 0): Map<st
   return out;
 }
 
+function detectCsvDelimiter(text: string): ',' | ';' | '\t' {
+  let comma = 0;
+  let semi = 0;
+  let tab = 0;
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === '\r' || ch === '\n') {
+      if (comma + semi + tab > 0) break;
+    } else if (ch === ',') {
+      comma++;
+    } else if (ch === ';') {
+      semi++;
+    } else if (ch === '\t') {
+      tab++;
+    }
+  }
+
+  if (comma === 0 && semi > 0 && semi >= tab) return ';';
+  if (comma === 0 && tab > 0 && tab > semi) return '\t';
+  return ',';
+}
+
 export function parseCsv(csvText: string): Array<Record<string, string>> {
   const text = csvText.replace(/^\uFEFF/, '');
+  const delimiter = detectCsvDelimiter(text);
   const rows: string[][] = [];
   let currentRow: string[] = [];
   let currentField = '';
@@ -147,7 +194,7 @@ export function parseCsv(csvText: string): Array<Record<string, string>> {
       }
     } else if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === delimiter) {
       currentRow.push(currentField);
       currentField = '';
     } else if (ch === '\r') {
@@ -174,7 +221,19 @@ export function parseCsv(csvText: string): Array<Record<string, string>> {
   const nonEmpty = rows.filter((r) => r.some((cell) => cell.trim() !== ''));
   if (nonEmpty.length === 0) return [];
 
-  const headers = nonEmpty[0].map((h) => h.trim());
+  const seenHeaders = new Set<string>();
+  const headers = nonEmpty[0].map((raw) => {
+    const base = raw.trim();
+    if (!base) return '';
+    let unique = base;
+    let suffix = 2;
+    while (seenHeaders.has(unique)) {
+      unique = `${base} (${suffix++})`;
+    }
+    seenHeaders.add(unique);
+    return unique;
+  });
+
   const records: Array<Record<string, string>> = [];
 
   for (let i = 1; i < nonEmpty.length; i++) {
@@ -207,6 +266,12 @@ function toOptionId(label: string): string {
     .replace(/^_|_$/g, '') || 'option';
 }
 
+function cleanNotionCellValue(raw: string): string {
+  const trimmed = raw.trim();
+  const relMatch = trimmed.match(NOTION_RELATION_URL_RE);
+  return relMatch ? relMatch[1].trim() : trimmed;
+}
+
 export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>): {
   titleColumn: string;
   schema: DatabaseSchema;
@@ -222,36 +287,65 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
 
   const columns = Object.keys(rows[0]);
   const titleColumn =
-    columns.find((c) => /^(name|title|task|project)$/i.test(c)) ?? columns[0];
+    columns.find((c) => /^(name|title|task|project|nama|judul|item)$/i.test(c)) ?? columns[0];
+
+  const usedIds = new Set<string>();
+  const claimId = (preferred: string, fallbackBase: string): string => {
+    const base = preferred || fallbackBase || `prop_${usedIds.size}`;
+    let candidate = base;
+    let idx = 2;
+    while (usedIds.has(candidate)) {
+      candidate = `${fallbackBase || base}_${idx++}`;
+    }
+    usedIds.add(candidate);
+    return candidate;
+  };
 
   const properties: PropertyDefinition[] = [];
   const mappers: Array<{ col: string; def: PropertyDefinition }> = [];
 
   for (const col of columns) {
     if (col === titleColumn) continue;
-    const id = toPropId(col) || `prop_${properties.length}`;
-    const values = rows.map((r) => (r[col] ?? '').trim()).filter(Boolean);
+    const baseId = toPropId(col) || `prop_${properties.length}`;
+    const values = rows
+      .map((r) => cleanNotionCellValue(r[col] ?? ''))
+      .filter(Boolean);
     const lowerCol = col.toLowerCase();
+
+    const allDates =
+      values.length > 0 &&
+      values.every((v) => !/^\d+$/.test(v) && !Number.isNaN(Date.parse(v)));
+    const dateHeaderHint = /\b(date|due|deadline|tanggal|created|updated)\b/i.test(lowerCol);
+    const allUrls =
+      values.length > 0 &&
+      values.every(
+        (v) =>
+          /^https?:\/\//i.test(v) ||
+          (/^[^\s]+\.[a-z]{2,}(\/.*)?$/i.test(v) && /\b(url|link|website|href)\b/i.test(lowerCol))
+      );
 
     let def: PropertyDefinition;
     if (
       values.length > 0 &&
       values.every((v) => /^(yes|no|true|false|checked|unchecked)$/i.test(v))
     ) {
-      def = { id, name: col, type: 'checkbox' };
-    } else if (
-      /date|due|deadline/i.test(lowerCol) ||
-      (values.length > 0 && values.every((v) => !Number.isNaN(Date.parse(v)) && !/^\d+$/.test(v)))
-    ) {
-      def = { id: /due/i.test(lowerCol) ? 'due_date' : id, name: col, type: 'date' };
-    } else if (/url|link|website/i.test(lowerCol)) {
-      def = { id, name: col, type: 'url' };
+      def = { id: claimId(baseId, baseId), name: col, type: 'checkbox' };
+    } else if (allDates || (values.length === 0 && dateHeaderHint)) {
+      const preferred =
+        !usedIds.has('due_date') && /due|deadline|jatuh/i.test(lowerCol) ? 'due_date' : baseId;
+      def = { id: claimId(preferred, baseId), name: col, type: 'date' };
+    } else if (allUrls || (values.length === 0 && /\b(url|link|website|href)\b/i.test(lowerCol))) {
+      def = { id: claimId(baseId, baseId), name: col, type: 'url' };
     } else if (
       values.length > 0 &&
       values.every((v) => !Number.isNaN(Number(v)) && v !== '')
     ) {
-      def = { id, name: col, type: 'number' };
-    } else if (/tag|label|multi/i.test(lowerCol) || values.some((v) => v.includes(','))) {
+      def = { id: claimId(baseId, baseId), name: col, type: 'number' };
+    } else if (
+      /tag|label|multi|tech|stack|tool|skill/i.test(lowerCol) ||
+      (values.some((v) => v.includes(',')) &&
+        values.every((v) => v.split(',').every((p) => p.trim().length <= 40)))
+    ) {
       const optSet = new Set<string>();
       for (const v of values) {
         for (const part of v.split(',')) {
@@ -264,7 +358,7 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
         label,
         color: OPTION_COLORS[idx % OPTION_COLORS.length],
       }));
-      def = { id, name: col, type: 'multi_select', options };
+      def = { id: claimId(baseId, baseId), name: col, type: 'multi_select', options };
     } else if (/status|state|stage/i.test(lowerCol)) {
       const unique = [...new Set(values)];
       const options: PropertyOption[] = unique.map((label, idx) => ({
@@ -272,22 +366,38 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
         label,
         color: OPTION_COLORS[idx % OPTION_COLORS.length],
       }));
-      def = { id: 'status', name: col, type: 'status', options };
-    } else if (/priority/i.test(lowerCol)) {
+      const preferred = usedIds.has('status') ? baseId : 'status';
+      def = { id: claimId(preferred, baseId), name: col, type: 'status', options };
+    } else if (/priority|prioritas/i.test(lowerCol)) {
       const unique = [...new Set(values)];
       const options: PropertyOption[] = unique.map((label, idx) => ({
         id: toOptionId(label),
         label,
         color: OPTION_COLORS[idx % OPTION_COLORS.length],
       }));
-      def = { id: 'priority', name: col, type: 'priority', options };
-    } else if (/assignee|owner|person|user/i.test(lowerCol)) {
-      def = { id, name: col, type: 'person' };
+      const preferred = usedIds.has('priority') ? baseId : 'priority';
+      def = { id: claimId(preferred, baseId), name: col, type: 'priority', options };
+    } else if (/assignee|owner|person|user|client|klien|pic/i.test(lowerCol)) {
+      def = { id: claimId(baseId, baseId), name: col, type: 'person' };
     } else {
       const unique = [...new Set(values)];
-      if (unique.length > 0 && unique.length <= 12) {
+      const hasRepeats = values.length > unique.length;
+      const isShort = unique.every((u) => u.length <= 40);
+      const isTextHint = /\b(note|notes|desc|description|summary|comment|detail|catatan|keterangan)\b/i.test(
+        lowerCol
+      );
+      const isCategoryHint = /\b(type|category|kategori|tier|platform|source|role|group|jenis)\b/i.test(
+        lowerCol
+      );
+      if (
+        !isTextHint &&
+        unique.length > 0 &&
+        unique.length <= 12 &&
+        isShort &&
+        (hasRepeats || isCategoryHint)
+      ) {
         def = {
-          id,
+          id: claimId(baseId, baseId),
           name: col,
           type: 'select',
           options: unique.map((label, idx) => ({
@@ -297,7 +407,7 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
           })),
         };
       } else {
-        def = { id, name: col, type: 'person' };
+        def = { id: claimId(baseId, baseId), name: col, type: 'person' };
       }
     }
 
@@ -308,7 +418,7 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
   const mapRowProperties = (row: Record<string, string>): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
     for (const { col, def } of mappers) {
-      const rawVal = (row[col] ?? '').trim();
+      const rawVal = cleanNotionCellValue(row[col] ?? '');
       if (!rawVal) continue;
       switch (def.type) {
         case 'checkbox':
@@ -337,14 +447,16 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
         case 'select':
           out[def.id] = toOptionId(rawVal);
           break;
-        case 'url':
+        case 'url': {
+          const candidate = /^https?:\/\//i.test(rawVal) ? rawVal : `https://${rawVal}`;
           try {
-            new URL(rawVal);
-            out[def.id] = rawVal;
+            new URL(candidate);
+            out[def.id] = candidate;
           } catch {
             // Skip invalid URLs in Notion CSV cells.
           }
           break;
+        }
         default:
           out[def.id] = rawVal;
       }
@@ -376,11 +488,62 @@ function resolveRelativeZipPath(baseDir: string, href: string): string {
   return parts.join('/');
 }
 
+function extractLeadingEmoji(text: string): { icon: string; rest: string } | null {
+  const m = text.match(/^([\u{1F300}-\u{1FAFF}💡⚠️📌✅❌🔥🎯📋🚀⚙️💼📁]+)\s*([\s\S]*)$/u);
+  if (!m) return null;
+  return { icon: m[1], rest: m[2] };
+}
+
+function buildCalloutFromAsideLines(rawLines: string[]): ParsedBlockInput | null {
+  const nonEmpty = rawLines
+    .map((l) => l.replace(/<br\s*\/?>/gi, '\n').trim())
+    .filter(Boolean);
+  if (nonEmpty.length === 0) return null;
+
+  let icon = '💡';
+  const bodyLines = [...nonEmpty];
+  const firstEmoji = extractLeadingEmoji(bodyLines[0]);
+  if (firstEmoji) {
+    icon = Array.from(firstEmoji.icon)[0] ?? '💡';
+    if (firstEmoji.rest.trim()) {
+      bodyLines[0] = firstEmoji.rest.trim();
+    } else {
+      bodyLines.shift();
+    }
+  }
+
+  return {
+    type: 'callout',
+    content: { icon, text: bodyLines.join('\n').trim() },
+  };
+}
+
 export function parseNotionMarkdownToBlocks(
   markdown: string,
-  opts: { pageTitle?: string; baseDir?: string; knownAttachmentPaths?: Set<string> } = {}
+  opts: {
+    pageTitle?: string;
+    baseDir?: string;
+    knownAttachmentPaths?: Set<string>;
+    knownPageKeys?: Map<string, string>;
+  } = {}
 ): { blocks: ParsedBlockInput[]; attachmentPaths: string[] } {
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const rawLines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const lines: string[] = [];
+  for (let idx = 0; idx < rawLines.length; idx++) {
+    const cur = rawLines[idx];
+    const next = rawLines[idx + 1];
+    if (
+      next !== undefined &&
+      /^!?\[[^\]]+\]$/.test(cur.trim()) &&
+      /^\([^)]+\)$/.test(next.trim())
+    ) {
+      lines.push(`${cur.trim()}${next.trim()}`);
+      idx++;
+    } else {
+      lines.push(cur);
+    }
+  }
+
   const blocks: ParsedBlockInput[] = [];
   const attachmentPaths: string[] = [];
 
@@ -396,6 +559,11 @@ export function parseNotionMarkdownToBlocks(
   let inCode = false;
   let codeLang = 'plaintext';
   let codeLines: string[] = [];
+  let inAside = false;
+  let asideLines: string[] = [];
+  let inDetails = false;
+  let detailsTitle = '';
+  let detailsLines: string[] = [];
 
   const flushCode = () => {
     blocks.push({
@@ -420,7 +588,75 @@ export function parseNotionMarkdownToBlocks(
     }
 
     const trimmed = line.trim();
+
+    if (inAside) {
+      const closeIdx = trimmed.toLowerCase().indexOf('</aside>');
+      if (closeIdx !== -1) {
+        const before = trimmed.slice(0, closeIdx).trim();
+        if (before) asideLines.push(before);
+        const callout = buildCalloutFromAsideLines(asideLines);
+        if (callout) blocks.push(callout);
+        inAside = false;
+        asideLines = [];
+      } else {
+        asideLines.push(line);
+      }
+      continue;
+    }
+
+    if (inDetails) {
+      if (trimmed.toLowerCase().includes('</details>')) {
+        const cleanBody = detailsLines
+          .map((l) => l.replace(/<\/?summary>/gi, '').trim())
+          .filter(Boolean)
+          .join('\n');
+        blocks.push({
+          type: 'toggle',
+          content: { title: detailsTitle || 'Details', body: cleanBody, open: false },
+        });
+        inDetails = false;
+        detailsTitle = '';
+        detailsLines = [];
+        continue;
+      }
+      const summaryMatch = trimmed.match(/<summary>(.*?)<\/summary>/i);
+      if (summaryMatch && !detailsTitle) {
+        detailsTitle = summaryMatch[1].trim();
+      } else if (!/^<\/?summary>$/i.test(trimmed)) {
+        detailsLines.push(line);
+      }
+      continue;
+    }
+
     if (!trimmed) continue;
+
+    if (/^<aside>/i.test(trimmed)) {
+      const closeIdx = trimmed.toLowerCase().indexOf('</aside>');
+      if (closeIdx !== -1) {
+        const inner = trimmed.slice(7, closeIdx).trim();
+        const callout = buildCalloutFromAsideLines(inner ? [inner] : []);
+        if (callout) blocks.push(callout);
+      } else {
+        inAside = true;
+        asideLines = [];
+        const initial = trimmed.slice(7).trim();
+        if (initial) asideLines.push(initial);
+      }
+      continue;
+    }
+
+    if (/^<\/aside>$/i.test(trimmed)) {
+      continue;
+    }
+
+    if (/^<details>/i.test(trimmed)) {
+      inDetails = true;
+      detailsTitle = '';
+      detailsLines = [];
+      const inlineSummary = trimmed.match(/<summary>(.*?)<\/summary>/i);
+      if (inlineSummary) detailsTitle = inlineSummary[1].trim();
+      continue;
+    }
 
     if (trimmed.startsWith('```')) {
       inCode = true;
@@ -470,11 +706,11 @@ export function parseNotionMarkdownToBlocks(
 
     if (trimmed.startsWith('> ')) {
       const quoteText = trimmed.slice(2).trim();
-      const emojiMatch = quoteText.match(/^([\u{1F300}-\u{1FAFF}💡⚠️📌✅❌🔥])\s+(.*)$/u);
-      if (emojiMatch) {
+      const emojiMatch = extractLeadingEmoji(quoteText);
+      if (emojiMatch && emojiMatch.rest.trim()) {
         blocks.push({
           type: 'callout',
-          content: { icon: emojiMatch[1], text: emojiMatch[2] },
+          content: { icon: Array.from(emojiMatch.icon)[0] ?? '💡', text: emojiMatch.rest.trim() },
         });
       } else {
         blocks.push({ type: 'quote', content: { text: quoteText } });
@@ -482,11 +718,28 @@ export function parseNotionMarkdownToBlocks(
       continue;
     }
 
-    const linkMatch = trimmed.match(/^!?\[([^\]]*)\]\(([^)]+)\)$/);
+    const linkMatch = trimmed.match(/^(!?)\[([^\]]*)\]\(([^)]+)\)$/);
     if (linkMatch) {
-      const href = linkMatch[2].trim();
+      const isImage = linkMatch[1] === '!';
+      const label = linkMatch[2].trim();
+      const href = linkMatch[3].trim();
       if (!/^https?:\/\//i.test(href)) {
         const resolved = resolveRelativeZipPath(opts.baseDir ?? '', href);
+        if (!isImage && /\.(md|csv)$/i.test(resolved)) {
+          const targetKey = opts.knownPageKeys?.get(normalizeNotionPathKey(resolved));
+          if (targetKey) {
+            blocks.push({
+              type: 'child_page',
+              content: { _import_page_path: targetKey, _label: label || stripNotionId(resolved) },
+            });
+          } else {
+            blocks.push({
+              type: 'paragraph',
+              content: { text: label || stripNotionId(resolved) },
+            });
+          }
+          continue;
+        }
         if (!opts.knownAttachmentPaths || opts.knownAttachmentPaths.has(resolved)) {
           attachmentPaths.push(resolved);
           blocks.push({
@@ -498,11 +751,24 @@ export function parseNotionMarkdownToBlocks(
       }
     }
 
-    blocks.push({ type: 'paragraph', content: { text: trimmed } });
+    const cleanedText = trimmed.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?aside>/gi, '').trim();
+    if (cleanedText) {
+      blocks.push({ type: 'paragraph', content: { text: cleanedText } });
+    }
   }
 
   if (inCode) {
     flushCode();
+  }
+  if (inAside) {
+    const callout = buildCalloutFromAsideLines(asideLines);
+    if (callout) blocks.push(callout);
+  }
+  if (inDetails && (detailsTitle || detailsLines.length > 0)) {
+    blocks.push({
+      type: 'toggle',
+      content: { title: detailsTitle || 'Details', body: detailsLines.join('\n').trim(), open: false },
+    });
   }
 
   return { blocks, attachmentPaths };
@@ -534,36 +800,84 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
   const consumedMdPaths = new Set<string>();
   const databases: ImportedDatabase[] = [];
 
-  const csvPaths = [...csvFiles.keys()].sort();
-  const seenDbKeys = new Set<string>();
+  // Prefer *_all.csv over filtered *.csv exports when both exist for the same database.
+  const csvPaths = [...csvFiles.keys()].sort((a, b) => {
+    const aAll = /_all\.csv$/i.test(a) ? 0 : 1;
+    const bAll = /_all\.csv$/i.test(b) ? 0 : 1;
+    if (aAll !== bAll) return aAll - bAll;
+    return a.localeCompare(b);
+  });
+
+  const selectedCsvByKey = new Map<
+    string,
+    { csvPath: string; dir: string; dbTitle: string; rows: Array<Record<string, string>> }
+  >();
 
   for (const csvPath of csvPaths) {
     const dir = csvPath.includes('/') ? csvPath.slice(0, csvPath.lastIndexOf('/')) : '';
     const fileName = csvPath.split('/').pop() ?? csvPath;
     const dbTitle = stripNotionId(fileName);
-    const dbKey = `${dir}::${dbTitle.toLowerCase()}`;
+    const dbKey = `${normalizeNotionPathKey(dir)}::${dbTitle.toLowerCase()}`;
+    const parsedRows = parseCsv(csvFiles.get(csvPath) ?? '');
 
-    if (seenDbKeys.has(dbKey)) continue;
-    seenDbKeys.add(dbKey);
+    const existing = selectedCsvByKey.get(dbKey);
+    if (!existing || (existing.rows.length === 0 && parsedRows.length > 0)) {
+      selectedCsvByKey.set(dbKey, { csvPath, dir, dbTitle, rows: parsedRows });
+    }
+  }
 
-    const rows = parseCsv(csvFiles.get(csvPath) ?? '');
-    const { titleColumn, schema, mapRowProperties } = inferDatabaseSchemaFromRows(rows);
+  const knownPageKeys = new Map<string, string>();
+  const pendingDbSpecs: Array<{
+    csvPath: string;
+    dir: string;
+    dbTitle: string;
+    rows: Array<Record<string, string>>;
+    rowMdByTitle: Map<string, { path: string; text: string }>;
+  }> = [];
 
-    const prefix = dir ? `${dir}/` : '';
+  for (const { csvPath, dir, dbTitle, rows } of selectedCsvByKey.values()) {
+    knownPageKeys.set(normalizeNotionPathKey(csvPath), csvPath);
+
+    const normDirPrefix = normalizeNotionPathKey(dir);
     const rowMdByTitle = new Map<string, { path: string; text: string }>();
     for (const [mdPath, mdText] of mdFiles.entries()) {
-      if (!mdPath.startsWith(prefix)) continue;
-      const rel = mdPath.slice(prefix.length);
-      if (!rel.includes('/')) continue;
-      const folderName = rel.split('/')[0];
-      if (stripNotionId(folderName).toLowerCase() === dbTitle.toLowerCase()) {
-        const rowTitle = stripNotionId(mdPath.split('/').pop() ?? '');
-        rowMdByTitle.set(rowTitle.toLowerCase(), { path: mdPath, text: mdText });
+      const mdDir = mdPath.includes('/') ? mdPath.slice(0, mdPath.lastIndexOf('/')) : '';
+      const mdTitle = stripNotionId(mdPath.split('/').pop() ?? '');
+
+      if (
+        normalizeNotionPathKey(mdDir) === normDirPrefix &&
+        mdTitle.toLowerCase() === dbTitle.toLowerCase()
+      ) {
+        consumedMdPaths.add(mdPath);
+        knownPageKeys.set(normalizeNotionPathKey(mdPath), csvPath);
+        continue;
+      }
+
+      const mdNormDir = normalizeNotionPathKey(mdDir);
+      const expectedSubPrefix = normDirPrefix
+        ? `${normDirPrefix}/${dbTitle.toLowerCase()}`
+        : dbTitle.toLowerCase();
+      if (mdNormDir === expectedSubPrefix || mdNormDir.startsWith(`${expectedSubPrefix}/`)) {
+        rowMdByTitle.set(mdTitle.toLowerCase(), { path: mdPath, text: mdText });
+        knownPageKeys.set(normalizeNotionPathKey(mdPath), csvPath);
       }
     }
 
+    pendingDbSpecs.push({ csvPath, dir, dbTitle, rows, rowMdByTitle });
+  }
+
+  for (const mdPath of mdFiles.keys()) {
+    if (!consumedMdPaths.has(mdPath)) {
+      knownPageKeys.set(normalizeNotionPathKey(mdPath), mdPath);
+    }
+  }
+
+  for (const spec of pendingDbSpecs) {
+    const { csvPath, dir, dbTitle, rows, rowMdByTitle } = spec;
+    const { titleColumn, schema, mapRowProperties } = inferDatabaseSchemaFromRows(rows);
+
     const items: ImportedDatabaseItem[] = rows.map((row) => {
-      const rawTitle = (row[titleColumn] ?? '').trim() || 'Untitled';
+      const rawTitle = cleanNotionCellValue(row[titleColumn] ?? '') || 'Untitled';
       const match = rowMdByTitle.get(rawTitle.toLowerCase());
       let blocks: ParsedBlockInput[] = [];
       let attachmentPaths: string[] = [];
@@ -576,6 +890,7 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
           pageTitle: rawTitle,
           baseDir,
           knownAttachmentPaths,
+          knownPageKeys,
         });
         blocks = parsed.blocks;
         attachmentPaths = parsed.attachmentPaths;
@@ -598,7 +913,10 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
   }
 
   const pages: ImportedPage[] = [];
-  const sortedMd = [...mdFiles.keys()].sort();
+  const sortedMd = [...mdFiles.keys()].sort((a, b) => {
+    const depthDiff = a.split('/').length - b.split('/').length;
+    return depthDiff !== 0 ? depthDiff : a.localeCompare(b);
+  });
 
   for (const mdPath of sortedMd) {
     if (consumedMdPaths.has(mdPath)) continue;
@@ -608,6 +926,7 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
       pageTitle: title,
       baseDir,
       knownAttachmentPaths,
+      knownPageKeys,
     });
 
     pages.push({
@@ -621,4 +940,32 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
   }
 
   return { databases, pages, attachments };
+}
+
+/** Builds an import plan directly from a standalone CSV file. */
+export function buildCsvImportPlan(fileName: string, csvText: string): NotionImportPlan {
+  const rows = parseCsv(csvText);
+  const dbTitle = stripNotionId(fileName);
+  const { titleColumn, schema, mapRowProperties } = inferDatabaseSchemaFromRows(rows);
+
+  const items: ImportedDatabaseItem[] = rows.map((row) => ({
+    title: cleanNotionCellValue(row[titleColumn] ?? '') || 'Untitled',
+    properties: mapRowProperties(row),
+    blocks: [],
+    attachmentPaths: [],
+  }));
+
+  return {
+    databases: [
+      {
+        id: fileName,
+        title: dbTitle,
+        parentPath: null,
+        schema,
+        items,
+      },
+    ],
+    pages: [],
+    attachments: new Map(),
+  };
 }

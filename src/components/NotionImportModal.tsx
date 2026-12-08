@@ -2,8 +2,10 @@
 
 import { useState } from 'react';
 import {
+  buildCsvImportPlan,
   buildNotionImportPlan,
   extractNotionZipEntries,
+  normalizeNotionPathKey,
   stripNotionId,
   type NotionImportPlan,
   type ParsedBlockInput,
@@ -79,7 +81,8 @@ async function uploadAttachmentViaSignedUrl(
 
 function resolveBlocksForApi(
   blocks: ParsedBlockInput[],
-  uploadedIds: Map<string, string>
+  uploadedIds: Map<string, string>,
+  importedPageIds: Map<string, string>
 ) {
   return blocks.map((b) => {
     if (b.type === 'file' && typeof b.content._import_path === 'string') {
@@ -87,6 +90,14 @@ function resolveBlocksForApi(
         type: 'file',
         content: { file_id: uploadedIds.get(b.content._import_path) ?? null },
       };
+    }
+    if (b.type === 'child_page' && typeof b.content._import_page_path === 'string') {
+      const childPageId = importedPageIds.get(b.content._import_page_path);
+      if (childPageId) {
+        return { type: 'child_page', content: { child_page_id: childPageId } };
+      }
+      const label = typeof b.content._label === 'string' ? b.content._label : 'Linked page';
+      return { type: 'paragraph', content: { text: label } };
     }
     return { type: b.type, content: b.content };
   });
@@ -106,13 +117,22 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
     setError(null);
     setFileName(file.name);
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const entries = extractNotionZipEntries(bytes);
-      const parsed = buildNotionImportPlan(entries);
-      setPlan(parsed);
+      if (file.name.toLowerCase().endsWith('.csv')) {
+        const text = await file.text();
+        const parsed = buildCsvImportPlan(file.name, text);
+        if (parsed.databases[0]?.items.length === 0 && parsed.databases[0]?.schema.properties.length === 0) {
+          throw new Error('CSV file appears empty or has no readable columns.');
+        }
+        setPlan(parsed);
+      } else {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const entries = extractNotionZipEntries(bytes);
+        const parsed = buildNotionImportPlan(entries);
+        setPlan(parsed);
+      }
     } catch (err) {
       setPlan(null);
-      setError(err instanceof Error ? err.message : 'Failed to parse Notion .zip file');
+      setError(err instanceof Error ? err.message : 'Failed to parse .zip or .csv file');
     }
   };
 
@@ -141,7 +161,8 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
       const folderIds = new Map<string, string>();
       const ensureFolder = async (folderPath: string | null): Promise<string | null> => {
         if (!folderPath) return null;
-        const existing = folderIds.get(folderPath);
+        const normKey = normalizeNotionPathKey(folderPath);
+        const existing = folderIds.get(normKey) ?? folderIds.get(folderPath);
         if (existing) return existing;
 
         const parentDir = folderPath.includes('/')
@@ -157,14 +178,18 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
         if (!res.ok) throw new Error(`Failed to create folder "${title}"`);
         const data = (await res.json()) as { page: Page };
         folderIds.set(folderPath, data.page.id);
+        if (normKey) folderIds.set(normKey, data.page.id);
         return data.page.id;
       };
 
       let firstPageId: string | null = null;
+      const importedPageIds = new Map<string, string>();
+      const pendingPageBlocks: Array<{ pageId: string; title: string; blocks: ParsedBlockInput[] }> = [];
+      const pendingDbItems: Array<{ dbId: string; dbTitle: string; items: typeof plan.databases[number]['items'] }> = [];
 
       for (let i = 0; i < plan.pages.length; i++) {
         const p = plan.pages[i];
-        setProgress(`Importing pages (${i + 1}/${plan.pages.length})...`);
+        setProgress(`Creating pages (${i + 1}/${plan.pages.length})...`);
         const parentId = await ensureFolder(p.parentPath);
         const res = await fetch('/api/v1/pages', {
           method: 'POST',
@@ -174,24 +199,17 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
         if (!res.ok) throw new Error(`Failed to create page "${p.title}"`);
         const data = (await res.json()) as { page: Page };
         if (!firstPageId) firstPageId = data.page.id;
+        importedPageIds.set(p.id, data.page.id);
+        pendingPageBlocks.push({ pageId: data.page.id, title: p.title, blocks: p.blocks });
 
-        const resolvedBlocks = resolveBlocksForApi(p.blocks, uploadedIds);
-        if (resolvedBlocks.length > 0) {
-          const blocksRes = await fetch(`/api/v1/pages/${data.page.id}/blocks`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ blocks: resolvedBlocks }),
-          });
-          if (!blocksRes.ok) {
-            throw new Error(`Failed to import blocks for "${p.title}"`);
-          }
-        }
         folderIds.set(p.path.replace(/\.md$/i, ''), data.page.id);
+        const normKey = normalizeNotionPathKey(p.path);
+        if (normKey) folderIds.set(normKey, data.page.id);
       }
 
       for (let i = 0; i < plan.databases.length; i++) {
         const db = plan.databases[i];
-        setProgress(`Importing database "${db.title}" (${db.items.length} items)...`);
+        setProgress(`Creating database "${db.title}"...`);
         const parentId = await ensureFolder(db.parentPath);
         const dbRes = await fetch('/api/v1/pages', {
           method: 'POST',
@@ -204,13 +222,67 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             database_schema: db.schema,
           }),
         });
-        if (!dbRes.ok) throw new Error(`Failed to create database "${db.title}"`);
+        if (!dbRes.ok) {
+          let detail = '';
+          try {
+            const errData = (await dbRes.json()) as { error?: string };
+            if (errData?.error) detail = `: ${errData.error}`;
+          } catch {
+            // ignore non-JSON body
+          }
+          throw new Error(`Failed to create database "${db.title}"${detail}`);
+        }
         const dbData = (await dbRes.json()) as { page: Page };
         if (!firstPageId) firstPageId = dbData.page.id;
+        importedPageIds.set(db.id, dbData.page.id);
+        const dbNormKey = normalizeNotionPathKey(db.id);
+        if (dbNormKey) folderIds.set(dbNormKey, dbData.page.id);
+        pendingDbItems.push({ dbId: dbData.page.id, dbTitle: db.title, items: db.items });
 
-        for (const item of db.items) {
-          const resolvedBlocks = resolveBlocksForApi(item.blocks, uploadedIds);
-          const itemRes = await fetch(`/api/v1/databases/${dbData.page.id}/items`, {
+        // Ensure default Table (and Board when a status column exists) views exist for imported databases.
+        await fetch(`/api/v1/databases/${dbData.page.id}/views`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Table', view_type: 'table' }),
+        }).catch(() => undefined);
+        const statusProp = db.schema.properties.find((pr) => pr.type === 'status');
+        if (statusProp) {
+          await fetch(`/api/v1/databases/${dbData.page.id}/views`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: 'Board',
+              view_type: 'board',
+              config: { group_by: statusProp.id },
+            }),
+          }).catch(() => undefined);
+        }
+      }
+
+      for (let i = 0; i < pendingPageBlocks.length; i++) {
+        const pb = pendingPageBlocks[i];
+        const resolvedBlocks = resolveBlocksForApi(pb.blocks, uploadedIds, importedPageIds);
+        if (resolvedBlocks.length > 0) {
+          setProgress(`Importing content (${i + 1}/${pendingPageBlocks.length})...`);
+          const blocksRes = await fetch(`/api/v1/pages/${pb.pageId}/blocks`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ blocks: resolvedBlocks }),
+          });
+          if (!blocksRes.ok) {
+            throw new Error(`Failed to import blocks for "${pb.title}"`);
+          }
+        }
+      }
+
+      for (const dbEntry of pendingDbItems) {
+        for (let r = 0; r < dbEntry.items.length; r++) {
+          const item = dbEntry.items[r];
+          setProgress(
+            `Importing "${dbEntry.dbTitle}" rows (${r + 1}/${dbEntry.items.length})...`
+          );
+          const resolvedBlocks = resolveBlocksForApi(item.blocks, uploadedIds, importedPageIds);
+          const itemRes = await fetch(`/api/v1/databases/${dbEntry.dbId}/items`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -220,7 +292,7 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             }),
           });
           if (!itemRes.ok) {
-            throw new Error(`Failed to import item "${item.title}" in "${db.title}"`);
+            throw new Error(`Failed to import item "${item.title}" in "${dbEntry.dbTitle}"`);
           }
         }
       }
@@ -248,9 +320,9 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
       <div className="anim-modal-in n-surface n-border w-full max-w-lg rounded-xl border p-5 shadow-xl">
         <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
           <div>
-            <h2 className="text-base font-semibold text-neutral-900">Import from Notion (.zip)</h2>
+            <h2 className="text-base font-semibold text-neutral-900">Import Notion (.zip) or CSV (.csv)</h2>
             <p className="text-xs text-neutral-500">
-              Export your Notion workspace as <strong>Markdown &amp; CSV</strong> and upload the .zip here.
+              Upload a Notion <strong>Markdown &amp; CSV</strong> .zip export or a standalone <strong>.csv</strong> file to create a database.
             </p>
           </div>
           <button
@@ -266,14 +338,14 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
         <div className="mt-4 space-y-4">
           <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-neutral-200 bg-neutral-50 p-6 text-center hover:border-neutral-300 hover:bg-neutral-100/60">
             <span className="text-sm font-medium text-neutral-800">
-              {fileName || 'Choose Notion export .zip'}
+              {fileName || 'Choose Notion .zip or .csv file'}
             </span>
             <span className="mt-1 text-xs text-neutral-500">
-              Parsed locally in your browser — supports large exports with attachments
+              Parsed locally in your browser — supports large Notion exports &amp; standalone CSV tables
             </span>
             <input
               type="file"
-              accept=".zip,application/zip"
+              accept=".zip,.csv,application/zip,text/csv"
               disabled={importing}
               onChange={(e) => void handleFileSelected(e.target.files?.[0] ?? null)}
               className="hidden"
