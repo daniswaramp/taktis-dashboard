@@ -2054,6 +2054,55 @@ export function PageEditor({
         )}
       </div>
 
+      {!page.is_database && (() => {
+        const explicitChildIds = new Set(
+          blocks
+            .filter(
+              (b) =>
+                (b.type === 'child_page' && typeof b.content?.child_page_id === 'string') ||
+                (b.type === 'database_view' && typeof b.content?.database_id === 'string')
+            )
+            .map((b) => String(b.content.child_page_id ?? b.content.database_id))
+        );
+        const childPages = allPages
+          .filter(
+            (p) =>
+              p.parent_id === page.id &&
+              !p.archived &&
+              !p.is_template &&
+              !explicitChildIds.has(p.id)
+          )
+          .sort((a, b) => a.position - b.position);
+        if (childPages.length === 0) return null;
+        return (
+          <div className="mt-5 space-y-1.5 border-t border-neutral-100 pt-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+              Sub-pages ({childPages.length})
+            </p>
+            <div className="space-y-1">
+              {childPages.map((sub) => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  onClick={() => onSelectPage(sub.id)}
+                  className="flex w-full items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50/70 px-3 py-2 text-left text-sm font-medium text-neutral-800 hover:bg-neutral-100"
+                >
+                  <span>{sub.icon || (sub.is_database ? '⊞' : '📄')}</span>
+                  <span className="min-w-0 flex-1 truncate underline decoration-neutral-300 underline-offset-2">
+                    {sub.title || 'Untitled'}
+                  </span>
+                  {sub.is_database && (
+                    <span className="shrink-0 rounded bg-neutral-200/70 px-1.5 py-0.5 text-[10px] font-medium text-neutral-600">
+                      Database
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
+
       <div className="mt-6 flex items-center gap-3 pb-16">
         <button
           type="button"

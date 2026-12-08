@@ -14,6 +14,7 @@ export interface ParsedBlockInput {
 
 export interface ImportedDatabaseItem {
   title: string;
+  sourcePath?: string;
   properties: Record<string, unknown>;
   blocks: ParsedBlockInput[];
   attachmentPaths: string[];
@@ -600,6 +601,13 @@ function extractLeadingEmoji(text: string): { icon: string; rest: string } | nul
   return { icon: m[1], rest: m[2] };
 }
 
+function stripInlineNotionLinkTargets(text: string): string {
+  return text.replace(
+    /\[([^\]]+)\]\(([^)\n]+?\.(?:md|csv))\)/gi,
+    (_full, label: string) => label
+  );
+}
+
 function buildCalloutFromAsideLines(rawLines: string[]): ParsedBlockInput | null {
   const nonEmpty = rawLines
     .map((l) => l.replace(/<br\s*\/?>/gi, '\n').trim())
@@ -620,7 +628,7 @@ function buildCalloutFromAsideLines(rawLines: string[]): ParsedBlockInput | null
 
   return {
     type: 'callout',
-    content: { icon, text: bodyLines.join('\n').trim() },
+    content: { icon, text: stripInlineNotionLinkTargets(bodyLines.join('\n').trim()) },
   };
 }
 
@@ -808,9 +816,23 @@ export function parseNotionMarkdownToBlocks(
     const bulletAttachMatch = trimmed.match(/^[-*]\s+(!?)\[([^\]]*)\]\((.+)\)$/);
     if (bulletAttachMatch) {
       const isImg = bulletAttachMatch[1] === '!';
+      const bulletLabel = bulletAttachMatch[2].trim();
       const href = bulletAttachMatch[3].trim();
-      if (!/^https?:\/\//i.test(href) && (!isImg || /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(href) || !/\.(md|csv)$/i.test(href))) {
+      if (!/^https?:\/\//i.test(href)) {
         const resolved = resolveRelativeZipPath(opts.baseDir ?? '', href);
+        if (!isImg && /\.(md|csv)$/i.test(resolved)) {
+          const targetKey = opts.knownPageKeys?.get(normalizeNotionPathKey(resolved));
+          if (targetKey) {
+            blocks.push({
+              type: 'child_page',
+              content: {
+                _import_page_path: targetKey,
+                _label: bulletLabel || stripNotionId(resolved),
+              },
+            });
+            continue;
+          }
+        }
         if (!/\.(md|csv)$/i.test(resolved)) {
           const matchedAtt = matchAttachmentPath(
             resolved,
@@ -831,7 +853,10 @@ export function parseNotionMarkdownToBlocks(
 
     const bulletMatch = trimmed.match(/^[-*]\s+(.*)$/);
     if (bulletMatch) {
-      blocks.push({ type: 'bullet_list', content: { text: bulletMatch[1] } });
+      blocks.push({
+        type: 'bullet_list',
+        content: { text: stripInlineNotionLinkTargets(bulletMatch[1]) },
+      });
       continue;
     }
 
@@ -893,7 +918,9 @@ export function parseNotionMarkdownToBlocks(
       }
     }
 
-    const cleanedText = trimmed.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?aside>/gi, '').trim();
+    const cleanedText = stripInlineNotionLinkTargets(
+      trimmed.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?aside>/gi, '').trim()
+    );
     if (cleanedText) {
       blocks.push({ type: 'paragraph', content: { text: cleanedText } });
     }
@@ -1103,6 +1130,7 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
       }
       return {
         title: rawTitle,
+        sourcePath: match?.path,
         properties: mapRowProperties(row),
         blocks,
         attachmentPaths,

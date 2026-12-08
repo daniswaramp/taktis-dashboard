@@ -240,5 +240,21 @@ describe('Notion ZIP export importer', () => {
       plan.pages.map((p) => p.title),
       ['TAKTIS']
     );
+    assert.equal(
+      sprintDb.items[0].sourcePath,
+      'TAKTIS/Sprint Milestones/Cloudflare Pages (Next js) bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.md'
+    );
+  });
+
+  it('converts bullet links targeting markdown pages into child_page blocks and strips raw .md links in prose', () => {
+    const knownPageKeys = new Map([['taktis/sub page', 'TAKTIS/Sub Page 11111111111111111111111111111111.md']]);
+    const { blocks } = parseNotionMarkdownToBlocks(
+      '# Hub\n\n- [Sub Page](Sub%20Page%2011111111111111111111111111111111.md)\n- See [Sub Page](Sub%20Page%2011111111111111111111111111111111.md) for details\n',
+      { pageTitle: 'Hub', baseDir: 'TAKTIS', knownPageKeys }
+    );
+    assert.equal(blocks[0].type, 'child_page');
+    assert.equal(blocks[0].content._import_page_path, 'TAKTIS/Sub Page 11111111111111111111111111111111.md');
+    assert.equal(blocks[1].type, 'bullet_list');
+    assert.equal(blocks[1].content.text, 'See Sub Page for details');
   });
 });

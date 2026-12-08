@@ -106,81 +106,103 @@ export async function POST(req: Request): Promise<Response> {
 
     const rootPageIds: string[] = [];
     const importedPageIds = new Map<string, string>();
-    const createdPages: Array<{ id: string; blocks: ParsedBlockInput[] }> = [];
-    const createdDatabases: Array<{
-      dbPageId: string;
-      items: typeof plan.databases[number]['items'];
-    }> = [];
+    const pendingPageBlocks: Array<{ id: string; blocks: ParsedBlockInput[] }> = [];
     let pagesCreated = 0;
     let blocksCreated = 0;
     let databasesCreated = 0;
 
-    for (const p of plan.pages) {
-      const parentId = await ensureFolder(p.parentPath);
-      const created = await createPage({
-        title: p.title,
-        parent_id: parentId,
-        actor: auth.actor,
-      });
-      pagesCreated++;
-      if (parentId === rootParentId) rootPageIds.push(created.id);
+    type ImportEntry =
+      | { kind: 'page'; depth: number; page: (typeof plan.pages)[number] }
+      | { kind: 'database'; depth: number; db: (typeof plan.databases)[number] };
+    const pathDepth = (parentPath: string | null) =>
+      parentPath ? parentPath.split('/').filter(Boolean).length : 0;
 
-      importedPageIds.set(p.id, created.id);
-      createdPages.push({ id: created.id, blocks: p.blocks });
+    const entries: ImportEntry[] = [
+      ...plan.pages.map((page) => ({
+        kind: 'page' as const,
+        depth: pathDepth(page.parentPath),
+        page,
+      })),
+      ...plan.databases.map((db) => ({
+        kind: 'database' as const,
+        depth: pathDepth(db.parentPath),
+        db,
+      })),
+    ].sort((a, b) => a.depth - b.depth);
 
-      const folderKey = p.path.replace(/\.md$/i, '');
-      folderPageIds.set(folderKey, created.id);
-      const normKey = normalizeNotionPathKey(p.path);
-      if (normKey) folderPageIds.set(normKey, created.id);
-    }
-
-    for (const db of plan.databases) {
-      const parentId = await ensureFolder(db.parentPath);
-      const dbPage = await createPage({
-        title: db.title,
-        parent_id: parentId,
-        icon: '⊞',
-        is_database: true,
-        database_schema: db.schema,
-        actor: auth.actor,
-      });
-      databasesCreated++;
-      pagesCreated++;
-      if (parentId === rootParentId) rootPageIds.push(dbPage.id);
-
-      importedPageIds.set(db.id, dbPage.id);
-      const dbNormKey = normalizeNotionPathKey(db.id);
-      if (dbNormKey) folderPageIds.set(dbNormKey, dbPage.id);
-
-      await createDatabaseView(dbPage.id, { name: 'Table', view_type: 'table' });
-      await createDatabaseView(dbPage.id, {
-        name: 'Board',
-        view_type: 'board',
-        config: { group_by: db.schema.properties.find((pr) => pr.type === 'status')?.id ?? null },
-      });
-
-      createdDatabases.push({ dbPageId: dbPage.id, items: db.items });
-    }
-
-    for (const cp of createdPages) {
-      const resolved = resolveBlocks(cp.blocks, uploadedFileIds, importedPageIds);
-      if (resolved.length > 0) {
-        const added = await addBlocks(cp.id, resolved, auth.actor);
-        blocksCreated += added.length;
-      }
-    }
-
-    for (const cdb of createdDatabases) {
-      for (const item of cdb.items) {
-        const resolved = resolveBlocks(item.blocks, uploadedFileIds, importedPageIds);
-        const createdItem = await createDatabaseItem(cdb.dbPageId, {
-          title: item.title,
-          properties: item.properties,
-          blocks: resolved,
+    for (const entry of entries) {
+      if (entry.kind === 'page') {
+        const p = entry.page;
+        const parentId = await ensureFolder(p.parentPath);
+        const created = await createPage({
+          title: p.title,
+          parent_id: parentId,
           actor: auth.actor,
         });
         pagesCreated++;
-        blocksCreated += createdItem.blocks.length;
+        if (parentId === rootParentId) rootPageIds.push(created.id);
+
+        importedPageIds.set(p.id, created.id);
+        pendingPageBlocks.push({ id: created.id, blocks: p.blocks });
+
+        const folderKey = p.path.replace(/\.md$/i, '');
+        folderPageIds.set(folderKey, created.id);
+        const normKey = normalizeNotionPathKey(p.path);
+        if (normKey) folderPageIds.set(normKey, created.id);
+      } else {
+        const db = entry.db;
+        const parentId = await ensureFolder(db.parentPath);
+        const dbPage = await createPage({
+          title: db.title,
+          parent_id: parentId,
+          icon: '⊞',
+          is_database: true,
+          database_schema: db.schema,
+          actor: auth.actor,
+        });
+        databasesCreated++;
+        pagesCreated++;
+        if (parentId === rootParentId) rootPageIds.push(dbPage.id);
+
+        importedPageIds.set(db.id, dbPage.id);
+        const dbNormKey = normalizeNotionPathKey(db.id);
+        if (dbNormKey) folderPageIds.set(dbNormKey, dbPage.id);
+
+        await createDatabaseView(dbPage.id, { name: 'Table', view_type: 'table' });
+        await createDatabaseView(dbPage.id, {
+          name: 'Board',
+          view_type: 'board',
+          config: { group_by: db.schema.properties.find((pr) => pr.type === 'status')?.id ?? null },
+        });
+
+        // Create DB items immediately without blocks so nested child folders/DBs resolve to item pages.
+        for (const item of db.items) {
+          const createdItem = await createDatabaseItem(dbPage.id, {
+            title: item.title,
+            properties: item.properties,
+            blocks: [],
+            actor: auth.actor,
+          });
+          pagesCreated++;
+          if (item.sourcePath) {
+            importedPageIds.set(item.sourcePath, createdItem.page.id);
+            const itemFolderKey = item.sourcePath.replace(/\.md$/i, '');
+            folderPageIds.set(itemFolderKey, createdItem.page.id);
+            const itemNormKey = normalizeNotionPathKey(item.sourcePath);
+            if (itemNormKey) folderPageIds.set(itemNormKey, createdItem.page.id);
+          }
+          if (item.blocks.length > 0) {
+            pendingPageBlocks.push({ id: createdItem.page.id, blocks: item.blocks });
+          }
+        }
+      }
+    }
+
+    for (const pb of pendingPageBlocks) {
+      const resolved = resolveBlocks(pb.blocks, uploadedFileIds, importedPageIds);
+      if (resolved.length > 0) {
+        const added = await addBlocks(pb.id, resolved, auth.actor);
+        blocksCreated += added.length;
       }
     }
 

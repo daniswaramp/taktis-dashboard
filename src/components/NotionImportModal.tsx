@@ -329,77 +329,134 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
       let firstPageId: string | null = null;
       const importedPageIds = new Map<string, string>();
       const pendingPageBlocks: Array<{ pageId: string; title: string; blocks: ParsedBlockInput[] }> = [];
-      const pendingDbItems: Array<{ dbId: string; dbTitle: string; items: typeof plan.databases[number]['items'] }> = [];
+      const pendingDbItems: Array<{
+        dbId: string;
+        dbTitle: string;
+        items: typeof plan.databases[number]['items'];
+      }> = [];
 
-      for (let i = 0; i < plan.pages.length; i++) {
-        const p = plan.pages[i];
-        setProgress(`Creating pages (${i + 1}/${plan.pages.length})...`);
-        const parentId = await ensureFolder(p.parentPath);
-        const res = await fetch('/api/v1/pages', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title: p.title, parent_id: parentId }),
-        });
-        if (!res.ok) throw new Error(`Failed to create page "${p.title}"`);
-        const data = (await res.json()) as { page: Page };
-        if (!firstPageId) firstPageId = data.page.id;
-        importedPageIds.set(p.id, data.page.id);
-        pendingPageBlocks.push({ pageId: data.page.id, title: p.title, blocks: p.blocks });
+      // Process pages and databases together sorted by path depth ascending so parent pages and DB items exist before child folders.
+      type ImportEntry =
+        | { kind: 'page'; depth: number; path: string; page: (typeof plan.pages)[number] }
+        | { kind: 'db'; depth: number; path: string; db: (typeof plan.databases)[number] };
+      const entries: ImportEntry[] = [
+        ...plan.pages.map((page) => ({
+          kind: 'page' as const,
+          depth: page.path.split('/').length,
+          path: page.path,
+          page,
+        })),
+        ...plan.databases.map((db) => ({
+          kind: 'db' as const,
+          depth: db.id.split('/').length,
+          path: db.id,
+          db,
+        })),
+      ].sort((a, b) => (a.depth !== b.depth ? a.depth - b.depth : a.path.localeCompare(b.path)));
 
-        folderIds.set(p.path.replace(/\.md$/i, ''), data.page.id);
-        const normKey = normalizeNotionPathKey(p.path);
-        if (normKey) folderIds.set(normKey, data.page.id);
-      }
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (entry.kind === 'page') {
+          const p = entry.page;
+          setProgress(`Creating workspace (${i + 1}/${entries.length})...`);
+          const parentId = await ensureFolder(p.parentPath);
+          const res = await fetch('/api/v1/pages', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: p.title, parent_id: parentId }),
+          });
+          if (!res.ok) throw new Error(`Failed to create page "${p.title}"`);
+          const data = (await res.json()) as { page: Page };
+          if (!firstPageId) firstPageId = data.page.id;
+          importedPageIds.set(p.id, data.page.id);
+          pendingPageBlocks.push({ pageId: data.page.id, title: p.title, blocks: p.blocks });
 
-      for (let i = 0; i < plan.databases.length; i++) {
-        const db = plan.databases[i];
-        setProgress(`Creating database "${db.title}"...`);
-        const parentId = await ensureFolder(db.parentPath);
-        const dbRes = await fetch('/api/v1/pages', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: db.title,
-            parent_id: parentId,
-            icon: '⊞',
-            is_database: true,
-            database_schema: db.schema,
-          }),
-        });
-        if (!dbRes.ok) {
-          let detail = '';
-          try {
-            const errData = (await dbRes.json()) as { error?: string };
-            if (errData?.error) detail = `: ${errData.error}`;
-          } catch {
-            // ignore non-JSON body
-          }
-          throw new Error(`Failed to create database "${db.title}"${detail}`);
-        }
-        const dbData = (await dbRes.json()) as { page: Page };
-        if (!firstPageId) firstPageId = dbData.page.id;
-        importedPageIds.set(db.id, dbData.page.id);
-        const dbNormKey = normalizeNotionPathKey(db.id);
-        if (dbNormKey) folderIds.set(dbNormKey, dbData.page.id);
-        pendingDbItems.push({ dbId: dbData.page.id, dbTitle: db.title, items: db.items });
-
-        // Ensure default Table (and Board when a status column exists) views exist for imported databases.
-        await fetch(`/api/v1/databases/${dbData.page.id}/views`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: 'Table', view_type: 'table' }),
-        }).catch(() => undefined);
-        const statusProp = db.schema.properties.find((pr) => pr.type === 'status');
-        if (statusProp) {
-          await fetch(`/api/v1/databases/${dbData.page.id}/views`, {
+          folderIds.set(p.path.replace(/\.md$/i, ''), data.page.id);
+          const normKey = normalizeNotionPathKey(p.path);
+          if (normKey) folderIds.set(normKey, data.page.id);
+        } else {
+          const db = entry.db;
+          setProgress(`Creating database "${db.title}"...`);
+          const parentId = await ensureFolder(db.parentPath);
+          const dbRes = await fetch('/api/v1/pages', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              name: 'Board',
-              view_type: 'board',
-              config: { group_by: statusProp.id },
+              title: db.title,
+              parent_id: parentId,
+              icon: '⊞',
+              is_database: true,
+              database_schema: db.schema,
             }),
+          });
+          if (!dbRes.ok) {
+            let detail = '';
+            try {
+              const errData = (await dbRes.json()) as { error?: string };
+              if (errData?.error) detail = `: ${errData.error}`;
+            } catch {
+              // ignore non-JSON body
+            }
+            throw new Error(`Failed to create database "${db.title}"${detail}`);
+          }
+          const dbData = (await dbRes.json()) as { page: Page };
+          if (!firstPageId) firstPageId = dbData.page.id;
+          importedPageIds.set(db.id, dbData.page.id);
+          const dbNormKey = normalizeNotionPathKey(db.id);
+          if (dbNormKey) folderIds.set(dbNormKey, dbData.page.id);
+
+          // Create DB items immediately without blocks first so item pages are registered in folderIds for nested child DBs/pages.
+          const createdItems: typeof db.items = [];
+          for (let r = 0; r < db.items.length; r++) {
+            const item = db.items[r];
+            setProgress(`Creating "${db.title}" rows (${r + 1}/${db.items.length})...`);
+            const itemRes = await fetch(`/api/v1/databases/${dbData.page.id}/items`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                title: item.title,
+                properties: item.properties,
+                blocks: [],
+              }),
+            });
+            if (!itemRes.ok) {
+              throw new Error(`Failed to import item "${item.title}" in "${db.title}"`);
+            }
+            const itemData = (await itemRes.json()) as { page: Page };
+            if (item.sourcePath) {
+              importedPageIds.set(item.sourcePath, itemData.page.id);
+              const itemNormKey = normalizeNotionPathKey(item.sourcePath);
+              if (itemNormKey) folderIds.set(itemNormKey, itemData.page.id);
+            }
+            createdItems.push(item);
+            if (item.blocks.length > 0) {
+              pendingPageBlocks.push({
+                pageId: itemData.page.id,
+                title: item.title,
+                blocks: item.blocks,
+              });
+            }
+          }
+          void createdItems;
+          void pendingDbItems;
+
+          await fetch(`/api/v1/databases/${dbData.page.id}/views`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'Table', view_type: 'table' }),
           }).catch(() => undefined);
+          const statusProp = db.schema.properties.find((pr) => pr.type === 'status');
+          if (statusProp) {
+            await fetch(`/api/v1/databases/${dbData.page.id}/views`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                name: 'Board',
+                view_type: 'board',
+                config: { group_by: statusProp.id },
+              }),
+            }).catch(() => undefined);
+          }
         }
       }
 
@@ -415,28 +472,6 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
           });
           if (!blocksRes.ok) {
             throw new Error(`Failed to import blocks for "${pb.title}"`);
-          }
-        }
-      }
-
-      for (const dbEntry of pendingDbItems) {
-        for (let r = 0; r < dbEntry.items.length; r++) {
-          const item = dbEntry.items[r];
-          setProgress(
-            `Importing "${dbEntry.dbTitle}" rows (${r + 1}/${dbEntry.items.length})...`
-          );
-          const resolvedBlocks = resolveBlocksForApi(item.blocks, uploadedIds, importedPageIds);
-          const itemRes = await fetch(`/api/v1/databases/${dbEntry.dbId}/items`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              title: item.title,
-              properties: item.properties,
-              blocks: resolvedBlocks,
-            }),
-          });
-          if (!itemRes.ok) {
-            throw new Error(`Failed to import item "${item.title}" in "${dbEntry.dbTitle}"`);
           }
         }
       }
