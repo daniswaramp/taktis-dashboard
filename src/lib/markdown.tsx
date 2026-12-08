@@ -3,7 +3,7 @@
 import React from 'react';
 
 const INLINE_TOKEN_RE =
-  /(\*\*[^*\n]+\*\*|~~[^~\n]+~~|`[^`\n]+`|\*[^*\n]+\*|\[[^\]]+\]\([^)\n]+\))/g;
+  /(\[[^\]]+\]\((?:[^()\n]+|\([^()\n]*\))+\)|\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|~~[^~\n]+~~|`[^`\n]+`|\*[^*\n]+\*)/g;
 
 export interface MarkdownRenderOptions {
   onNavigateLink?: (target: string, label: string) => void;
@@ -36,9 +36,55 @@ export function renderInlineMarkdown(
       nodes.push(text.slice(lastIdx, match.index));
     }
     const token = match[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
+    if (token.startsWith('[')) {
+      const linkMatch = token.match(/^\[([^\]]+)\]\(((?:[^()\n]+|\([^()\n]*\))+)\)$/);
+      if (linkMatch) {
+        const [, label, href] = linkMatch;
+        const innerLabel = hasMarkdownSyntax(label) ? renderInlineMarkdown(label, opts) : label;
+        if (/^https?:\/\//i.test(href)) {
+          nodes.push(
+            <a
+              key={`a-${key++}`}
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="underline decoration-neutral-400 underline-offset-2 hover:text-[#2383E2]"
+            >
+              {innerLabel}
+            </a>
+          );
+        } else if (opts.onNavigateLink) {
+          nodes.push(
+            <button
+              key={`nl-${key++}`}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                opts.onNavigateLink?.(href, label);
+              }}
+              className="inline underline decoration-neutral-400 underline-offset-2 hover:text-[#2383E2]"
+            >
+              {innerLabel}
+            </button>
+          );
+        } else {
+          nodes.push(
+            <span key={`lbl-${key++}`} className="font-medium underline decoration-neutral-300 underline-offset-2">
+              {innerLabel}
+            </span>
+          );
+        }
+      }
+    } else if (token.startsWith('***') && token.endsWith('***')) {
       nodes.push(
-        <strong key={`b-${key++}`} className="font-semibold">
+        <strong key={`bi-${key++}`} className="font-bold italic">
+          {token.slice(3, -3)}
+        </strong>
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      nodes.push(
+        <strong key={`b-${key++}`} className="font-bold">
           {token.slice(2, -2)}
         </strong>
       );
@@ -63,45 +109,6 @@ export function renderInlineMarkdown(
           {token.slice(1, -1)}
         </em>
       );
-    } else {
-      const linkMatch = token.match(/^\[([^\]]+)\]\(([^)\n]+)\)$/);
-      if (linkMatch) {
-        const [, label, href] = linkMatch;
-        if (/^https?:\/\//i.test(href)) {
-          nodes.push(
-            <a
-              key={`a-${key++}`}
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="underline decoration-neutral-400 underline-offset-2 hover:text-[#2383E2]"
-            >
-              {label}
-            </a>
-          );
-        } else if (opts.onNavigateLink) {
-          nodes.push(
-            <button
-              key={`nl-${key++}`}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                opts.onNavigateLink?.(href, label);
-              }}
-              className="inline underline decoration-neutral-400 underline-offset-2 hover:text-[#2383E2]"
-            >
-              {label}
-            </button>
-          );
-        } else {
-          nodes.push(
-            <span key={`lbl-${key++}`} className="font-medium underline decoration-neutral-300 underline-offset-2">
-              {label}
-            </span>
-          );
-        }
-      }
     }
     lastIdx = match.index + token.length;
   }

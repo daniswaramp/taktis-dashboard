@@ -128,12 +128,13 @@ function AutoResizeTextarea({
   const showPreview = !plainTextOnly && !editing && value.length > 0 && hasMarkdownSyntax(value);
 
   return (
-    <div className="relative w-full">
+    <div className="relative min-w-0 flex-1 w-full">
       {showPreview && (
         <div
           role="textbox"
           aria-label={ariaLabel}
           onClick={() => {
+            if (typeof window !== 'undefined' && window.getSelection()?.toString()) return;
             setEditing(true);
             requestAnimationFrame(() => localRef.current?.focus());
           }}
