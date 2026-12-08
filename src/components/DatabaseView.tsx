@@ -26,7 +26,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { inferDatabaseSchemaFromRows, parseCsv } from '@/lib/notion-import';
+import { inferDatabaseSchemaFromRows, parseCsvWithHeaders } from '@/lib/notion-import';
 import type {
   ActivityLogEntry,
   DatabaseSchema,
@@ -305,13 +305,13 @@ export function DatabaseView({
     setCsvImportStatus('Parsing CSV...');
     try {
       const csvText = await file.text();
-      const rows = parseCsv(csvText);
-      if (rows.length === 0) {
-        setCsvImportStatus('CSV has no data rows.');
+      const { headers, rows } = parseCsvWithHeaders(csvText);
+      if (headers.length === 0 && rows.length === 0) {
+        setCsvImportStatus('CSV has no columns or data rows.');
         return;
       }
 
-      const { titleColumn, schema: inferredSchema, mapRowProperties } = inferDatabaseSchemaFromRows(rows);
+      const { titleColumn, schema: inferredSchema, mapRowProperties } = inferDatabaseSchemaFromRows(rows, headers);
       const currentSchemaProps = schema.properties ?? [];
       const existingById = new Map(currentSchemaProps.map((p) => [p.id, p]));
       const mergedProps: PropertyDefinition[] = [...currentSchemaProps];

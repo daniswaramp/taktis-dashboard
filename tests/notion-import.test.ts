@@ -8,6 +8,7 @@ import {
   inferDatabaseSchemaFromRows,
   normalizeNotionPathKey,
   parseCsv,
+  parseCsvWithHeaders,
   parseNotionMarkdownToBlocks,
   stripNotionId,
 } from '../src/lib/notion-import';
@@ -195,6 +196,49 @@ describe('Notion ZIP export importer', () => {
     assert.deepEqual(
       page.blocks.map((b) => b.type),
       ['file', 'file']
+    );
+  });
+
+  it('infers columns for 0-row CSVs, cleans local relation links, matches truncated row .md names, and recovers Untitled DB names', () => {
+    const zipBytes = zipSync({
+      'TAKTIS 11111111111111111111111111111111.md': strToU8(
+        '# TAKTIS\n\n[Sprint Milestones](TAKTIS/3bc1c3c891e8482cae4aad888607a0da.csv)\n'
+      ),
+      'TAKTIS/Leads & Pipeline 22222222222222222222222222222222.csv': strToU8(
+        'Name,Status,Due Date,Estimated Value\n'
+      ),
+      'TAKTIS/3bc1c3c891e8482cae4aad888607a0da.csv': strToU8(
+        'Name,Phase,Window\nCloudflare Pages (Next.js),Minggu 1,Dec 8, 2026 -> Dec 15, 2026\nFFmpeg / Remotion + Edge-TTS,Minggu 2,Dec 10, 2026\nBlecet Rims (TAKTIS/Client%20Projects/Blecet%20Rims%20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md),Minggu 3,Dec 12, 2026\n'
+      ),
+      'TAKTIS/Sprint Milestones/Cloudflare Pages (Next js) bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.md': strToU8(
+        '# Cloudflare Pages (Next.js)\n\nSetup hosting\n'
+      ),
+      'TAKTIS/Sprint Milestones/FFmpeg Remotion + Edge-TTS cccccccccccccccccccccccccccccccc.md': strToU8(
+        '# FFmpeg / Remotion + Edge-TTS\n\nPipeline notes\n'
+      ),
+    });
+
+    const parsedEmpty = parseCsvWithHeaders('Name,Status,Budget\n');
+    assert.deepEqual(parsedEmpty.headers, ['Name', 'Status', 'Budget']);
+    assert.equal(parsedEmpty.rows.length, 0);
+
+    const plan = buildNotionImportPlan(extractNotionZipEntries(zipBytes));
+    const leadsDb = plan.databases.find((d) => d.title === 'Leads & Pipeline');
+    assert.ok(leadsDb);
+    assert.equal(leadsDb.schema.properties.length, 3);
+
+    // Recovered DB title from incoming [Sprint Milestones](...csv) link
+    const sprintDb = plan.databases.find((d) => d.title === 'Sprint Milestones');
+    assert.ok(sprintDb);
+    assert.equal(sprintDb.items.length, 3);
+    assert.equal(sprintDb.items[0].blocks[0]?.content.text, 'Setup hosting');
+    assert.equal(sprintDb.items[1].blocks[0]?.content.text, 'Pipeline notes');
+    // Stripped local relation .md suffix from row title
+    assert.equal(sprintDb.items[2].title, 'Blecet Rims');
+    // Matched row .md files should be consumed instead of leaking duplicate standalone pages
+    assert.deepEqual(
+      plan.pages.map((p) => p.title),
+      ['TAKTIS']
     );
   });
 });

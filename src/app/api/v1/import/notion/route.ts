@@ -1,5 +1,6 @@
 import { jsonError, requireAuth } from '@/lib/auth';
 import { uploadFileBuffer } from '@/lib/files';
+import { updateImportArchiveStatus, uploadImportArchiveBuffer } from '@/lib/import-archives';
 import {
   buildCsvImportPlan,
   buildNotionImportPlan,
@@ -56,6 +57,14 @@ export async function POST(req: Request): Promise<Response> {
       typeof parentIdRaw === 'string' && parentIdRaw.trim() ? parentIdRaw.trim() : null;
 
     const rawBytes = new Uint8Array(await file.arrayBuffer());
+    const savedArchive = await uploadImportArchiveBuffer({
+      file_name: file.name,
+      mime_type: file.type || (file.name.toLowerCase().endsWith('.csv') ? 'text/csv' : 'application/zip'),
+      buffer: Buffer.from(rawBytes),
+      status: 'stored',
+      actor: auth.actor,
+    });
+
     const plan = file.name.toLowerCase().endsWith('.csv')
       ? buildCsvImportPlan(file.name, new TextDecoder().decode(rawBytes))
       : buildNotionImportPlan(extractNotionZipEntries(rawBytes));
@@ -175,8 +184,14 @@ export async function POST(req: Request): Promise<Response> {
       }
     }
 
+    await updateImportArchiveStatus(savedArchive.id, {
+      status: 'imported',
+      summary: { databasesCreated, pagesCreated, blocksCreated, filesUploaded: uploadedFileIds.size },
+    }).catch(() => undefined);
+
     return Response.json(
       {
+        archiveId: savedArchive.id,
         databasesCreated,
         pagesCreated,
         blocksCreated,

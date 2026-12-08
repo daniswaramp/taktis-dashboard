@@ -260,3 +260,24 @@ $$;
 insert into storage.buckets (id, name, public)
 values ('workspace-files', 'workspace-files', false)
 on conflict (id) do nothing;
+
+create table if not exists public.import_archives (
+  id uuid primary key default gen_random_uuid(),
+  file_name text not null,
+  mime_type text not null default 'application/zip',
+  size_bytes bigint not null default 0,
+  storage_path text not null unique,
+  status text not null default 'stored',
+  summary jsonb not null default '{}'::jsonb,
+  created_by text,
+  created_at timestamptz not null default now(),
+  last_processed_at timestamptz
+);
+
+alter table public.import_archives enable row level security;
+
+create policy "Allow authenticated read import_archives"
+  on public.import_archives
+  for select
+  to authenticated
+  using (true);

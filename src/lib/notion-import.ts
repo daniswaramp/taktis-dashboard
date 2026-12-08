@@ -1,9 +1,11 @@
 import { strFromU8, unzipSync } from 'fflate';
 import type { BlockType, DatabaseSchema, PropertyDefinition, PropertyOption } from './types';
 
-const NOTION_ID_SUFFIX_RE = /\s+[0-9a-f]{32}$/i;
+const NOTION_ID_SUFFIX_RE = /(?:^|[\s_-]+)[0-9a-f]{32}$/i;
 const NOTION_ALL_CSV_SUFFIX_RE = /(?:_all)?$/i;
 const NOTION_RELATION_URL_RE = /^(.+?)\s+\(https?:\/\/(?:www\.)?notion\.so\/[^)]+\)$/i;
+const NOTION_RELATION_LOCAL_RE = /^(.+?)\s+\([^()]*?(?:[0-9a-f]{32}|%20)[^()]*\.(?:md|csv)\)$/i;
+const NOTION_RELATION_SIMPLE_RE = /^(.+?)\s+\([^()]+\.(?:md|csv)\)$/i;
 
 export interface ParsedBlockInput {
   type: BlockType;
@@ -250,6 +252,24 @@ export function parseCsv(csvText: string): Array<Record<string, string>> {
   return records;
 }
 
+/** Parses CSV text and also preserves clean column headers even when there are zero data rows. */
+export function parseCsvWithHeaders(csvText: string): {
+  headers: string[];
+  rows: Array<Record<string, string>>;
+} {
+  const rows = parseCsv(csvText);
+  if (rows.length > 0) {
+    return { headers: Object.keys(rows[0]), rows };
+  }
+  const text = csvText.replace(/^\uFEFF/, '');
+  const firstLine = text.split(/\r?\n/).find((l) => l.trim() !== '');
+  if (!firstLine) return { headers: [], rows: [] };
+  // Parse just header line by appending a dummy sentinel row so RFC-4180 quote handling still runs.
+  const delimiter = detectCsvDelimiter(firstLine);
+  const fakeRow = parseCsv(`${firstLine}\n${Array.from({ length: Math.max(1, firstLine.split(delimiter).length) }, () => '_').join(delimiter)}`);
+  return { headers: fakeRow[0] ? Object.keys(fakeRow[0]) : [], rows: [] };
+}
+
 const OPTION_COLORS = ['neutral', 'blue', 'amber', 'emerald', 'rose'];
 
 function toPropId(name: string): string {
@@ -266,18 +286,64 @@ function toOptionId(label: string): string {
     .replace(/^_|_$/g, '') || 'option';
 }
 
-function cleanNotionCellValue(raw: string): string {
-  const trimmed = raw.trim();
-  const relMatch = trimmed.match(NOTION_RELATION_URL_RE);
-  return relMatch ? relMatch[1].trim() : trimmed;
+function cleanSingleNotionValue(trimmed: string): string {
+  const urlMatch = trimmed.match(NOTION_RELATION_URL_RE);
+  if (urlMatch) return urlMatch[1].trim();
+  const localMatch = trimmed.match(NOTION_RELATION_LOCAL_RE) ?? trimmed.match(NOTION_RELATION_SIMPLE_RE);
+  if (localMatch) return localMatch[1].trim();
+  return trimmed;
 }
 
-export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>): {
+function cleanNotionCellValue(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('(') && /\.(md|csv)\)|notion\.so\//i.test(trimmed)) {
+    const parts = trimmed.split(/,\s+(?=[^,]*\((?:https?:\/\/|[^)]*\.(?:md|csv))\))/i);
+    if (parts.length > 1) {
+      return parts.map((p) => cleanSingleNotionValue(p.trim())).filter(Boolean).join(', ');
+    }
+  }
+  return cleanSingleNotionValue(trimmed);
+}
+
+function parseCsvDateIso(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /^\d+$/.test(trimmed)) return null;
+  const direct = Date.parse(trimmed);
+  if (!Number.isNaN(direct)) return new Date(direct).toISOString().slice(0, 10);
+
+  // Notion exports date ranges like "Dec 8, 2026 -> Dec 15, 2026" or "December 8, 2026 → December 15, 2026".
+  const rangeParts = trimmed.split(/\s*(?:→|->)\s*/);
+  if (rangeParts.length === 2) {
+    const endParsed = Date.parse(rangeParts[1].trim());
+    if (!Number.isNaN(endParsed)) return new Date(endParsed).toISOString().slice(0, 10);
+    const startParsed = Date.parse(rangeParts[0].trim());
+    if (!Number.isNaN(startParsed)) return new Date(startParsed).toISOString().slice(0, 10);
+  }
+  return null;
+}
+
+function normalizeRowMatchKey(title: string): string {
+  return title
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/\[([^\]]+)\]/g, ' $1 ')
+    .replace(/[/\\:.[\](),"'?!&_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function inferDatabaseSchemaFromRows(
+  rows: Array<Record<string, string>>,
+  fallbackHeaders?: string[]
+): {
   titleColumn: string;
   schema: DatabaseSchema;
   mapRowProperties: (row: Record<string, string>) => Record<string, unknown>;
 } {
-  if (rows.length === 0) {
+  const columns =
+    rows.length > 0 ? Object.keys(rows[0]) : (fallbackHeaders ?? []).filter(Boolean);
+  if (columns.length === 0) {
     return {
       titleColumn: 'Name',
       schema: { properties: [] },
@@ -285,7 +351,6 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
     };
   }
 
-  const columns = Object.keys(rows[0]);
   const titleColumn =
     columns.find((c) => /^(name|title|task|project|nama|judul|item)$/i.test(c)) ?? columns[0];
 
@@ -313,8 +378,7 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
     const lowerCol = col.toLowerCase();
 
     const allDates =
-      values.length > 0 &&
-      values.every((v) => !/^\d+$/.test(v) && !Number.isNaN(Date.parse(v)));
+      values.length > 0 && values.every((v) => parseCsvDateIso(v) !== null);
     const dateHeaderHint = /\b(date|due|deadline|tanggal|created|updated)\b/i.test(lowerCol);
     const allUrls =
       values.length > 0 &&
@@ -338,7 +402,7 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
       def = { id: claimId(baseId, baseId), name: col, type: 'url' };
     } else if (
       values.length > 0 &&
-      values.every((v) => !Number.isNaN(Number(v)) && v !== '')
+      values.every((v) => Number.isFinite(Number(v)) && v !== '')
     ) {
       def = { id: claimId(baseId, baseId), name: col, type: 'number' };
     } else if (
@@ -426,14 +490,12 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
           break;
         case 'number': {
           const n = Number(rawVal);
-          if (!Number.isNaN(n)) out[def.id] = n;
+          if (Number.isFinite(n)) out[def.id] = n;
           break;
         }
         case 'date': {
-          const parsed = Date.parse(rawVal);
-          if (!Number.isNaN(parsed)) {
-            out[def.id] = new Date(parsed).toISOString().slice(0, 10);
-          }
+          const iso = parseCsvDateIso(rawVal);
+          if (iso) out[def.id] = iso;
           break;
         }
         case 'multi_select':
@@ -880,6 +942,23 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
   const consumedMdPaths = new Set<string>();
   const databases: ImportedDatabase[] = [];
 
+  // Recover human titles for "Untitled" or bare-UUID Notion inline CSV databases from incoming markdown links.
+  const csvLinkLabelHints = new Map<string, string>();
+  for (const [mdPath, mdText] of mdFiles.entries()) {
+    const mdDir = mdPath.includes('/') ? mdPath.slice(0, mdPath.lastIndexOf('/')) : '';
+    const linkScanRe = /\[([^\]]+)\]\(([^)\n]+\.csv)\)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = linkScanRe.exec(mdText)) !== null) {
+      const label = m[1].replace(/^\*{1,2}|\*{1,2}$/g, '').trim();
+      const target = resolveRelativeZipPath(mdDir, m[2]);
+      if (label) {
+        csvLinkLabelHints.set(target.toLowerCase(), label);
+        const csvIdMatch = target.match(/([0-9a-f]{32})(?:_all)?\.csv$/i);
+        if (csvIdMatch) csvLinkLabelHints.set(csvIdMatch[1].toLowerCase(), label);
+      }
+    }
+  }
+
   // Prefer *_all.csv over filtered *.csv exports when both exist for the same database.
   const csvPaths = [...csvFiles.keys()].sort((a, b) => {
     const aAll = /_all\.csv$/i.test(a) ? 0 : 1;
@@ -890,19 +969,26 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
 
   const selectedCsvByKey = new Map<
     string,
-    { csvPath: string; dir: string; dbTitle: string; rows: Array<Record<string, string>> }
+    { csvPath: string; dir: string; dbTitle: string; headers: string[]; rows: Array<Record<string, string>> }
   >();
 
   for (const csvPath of csvPaths) {
     const dir = csvPath.includes('/') ? csvPath.slice(0, csvPath.lastIndexOf('/')) : '';
     const fileName = csvPath.split('/').pop() ?? csvPath;
-    const dbTitle = stripNotionId(fileName);
-    const dbKey = `${normalizeNotionPathKey(dir)}::${dbTitle.toLowerCase()}`;
-    const parsedRows = parseCsv(csvFiles.get(csvPath) ?? '');
+    let dbTitle = stripNotionId(fileName);
+    if (dbTitle === 'Untitled') {
+      const csvIdMatch = fileName.match(/([0-9a-f]{32})(?:_all)?\.csv$/i);
+      const hint =
+        csvLinkLabelHints.get(csvPath.toLowerCase()) ??
+        (csvIdMatch ? csvLinkLabelHints.get(csvIdMatch[1].toLowerCase()) : undefined);
+      if (hint) dbTitle = hint;
+    }
+    const dbKey = `${normalizeNotionPathKey(dir)}::${dbTitle.toLowerCase()}::${csvPath.match(/([0-9a-f]{32})/i)?.[1]?.toLowerCase() ?? dbTitle.toLowerCase()}`;
+    const { headers, rows: parsedRows } = parseCsvWithHeaders(csvFiles.get(csvPath) ?? '');
 
     const existing = selectedCsvByKey.get(dbKey);
     if (!existing || (existing.rows.length === 0 && parsedRows.length > 0)) {
-      selectedCsvByKey.set(dbKey, { csvPath, dir, dbTitle, rows: parsedRows });
+      selectedCsvByKey.set(dbKey, { csvPath, dir, dbTitle, headers, rows: parsedRows });
     }
   }
 
@@ -911,15 +997,18 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
     csvPath: string;
     dir: string;
     dbTitle: string;
+    headers: string[];
     rows: Array<Record<string, string>>;
-    rowMdByTitle: Map<string, { path: string; text: string }>;
+    rowMdCandidates: Array<{ path: string; text: string; nameKey: string; headingKey: string }>;
   }> = [];
 
-  for (const { csvPath, dir, dbTitle, rows } of selectedCsvByKey.values()) {
+  for (const { csvPath, dir, dbTitle, headers, rows } of selectedCsvByKey.values()) {
     knownPageKeys.set(normalizeNotionPathKey(csvPath), csvPath);
 
     const normDirPrefix = normalizeNotionPathKey(dir);
-    const rowMdByTitle = new Map<string, { path: string; text: string }>();
+    const dbNormTitle = normalizeRowMatchKey(dbTitle);
+    const rowMdCandidates: Array<{ path: string; text: string; nameKey: string; headingKey: string }> = [];
+
     for (const [mdPath, mdText] of mdFiles.entries()) {
       const mdDir = mdPath.includes('/') ? mdPath.slice(0, mdPath.lastIndexOf('/')) : '';
       const mdTitle = stripNotionId(mdPath.split('/').pop() ?? '');
@@ -937,13 +1026,22 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
       const expectedSubPrefix = normDirPrefix
         ? `${normDirPrefix}/${dbTitle.toLowerCase()}`
         : dbTitle.toLowerCase();
-      if (mdNormDir === expectedSubPrefix || mdNormDir.startsWith(`${expectedSubPrefix}/`)) {
-        rowMdByTitle.set(mdTitle.toLowerCase(), { path: mdPath, text: mdText });
+      if (mdNormDir === expectedSubPrefix) {
+        const firstLine = mdText.replace(/^\uFEFF/, '').split(/\r?\n/)[0] ?? '';
+        const headingTitle = firstLine.startsWith('# ') ? firstLine.slice(2).trim() : '';
+        rowMdCandidates.push({
+          path: mdPath,
+          text: mdText,
+          nameKey: normalizeRowMatchKey(mdTitle),
+          headingKey: headingTitle ? normalizeRowMatchKey(headingTitle) : '',
+        });
+        knownPageKeys.set(normalizeNotionPathKey(mdPath), csvPath);
+      } else if (dbNormTitle && mdNormDir.startsWith(`${expectedSubPrefix}/`)) {
         knownPageKeys.set(normalizeNotionPathKey(mdPath), csvPath);
       }
     }
 
-    pendingDbSpecs.push({ csvPath, dir, dbTitle, rows, rowMdByTitle });
+    pendingDbSpecs.push({ csvPath, dir, dbTitle, headers, rows, rowMdCandidates });
   }
 
   for (const mdPath of mdFiles.keys()) {
@@ -953,12 +1051,40 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
   }
 
   for (const spec of pendingDbSpecs) {
-    const { csvPath, dir, dbTitle, rows, rowMdByTitle } = spec;
-    const { titleColumn, schema, mapRowProperties } = inferDatabaseSchemaFromRows(rows);
+    const { csvPath, dir, dbTitle, headers, rows, rowMdCandidates } = spec;
+    const { titleColumn, schema, mapRowProperties } = inferDatabaseSchemaFromRows(rows, headers);
+
+    const usedCandidates = new Set<string>();
+    const findMatchingRowMd = (rawTitle: string) => {
+      const normTitle = normalizeRowMatchKey(rawTitle);
+      if (!normTitle) return null;
+
+      // Exact match on heading or sanitized filename first.
+      const exact = rowMdCandidates.find(
+        (c) => !usedCandidates.has(c.path) && (c.headingKey === normTitle || c.nameKey === normTitle)
+      );
+      if (exact) {
+        usedCandidates.add(exact.path);
+        return exact;
+      }
+
+      // Prefix match for Notion's ~50-char truncated markdown filenames.
+      const prefixMatch = rowMdCandidates.find(
+        (c) =>
+          !usedCandidates.has(c.path) &&
+          c.nameKey.length >= 16 &&
+          (normTitle.startsWith(c.nameKey) || c.nameKey.startsWith(normTitle))
+      );
+      if (prefixMatch) {
+        usedCandidates.add(prefixMatch.path);
+        return prefixMatch;
+      }
+      return null;
+    };
 
     const items: ImportedDatabaseItem[] = rows.map((row) => {
       const rawTitle = cleanNotionCellValue(row[titleColumn] ?? '') || 'Untitled';
-      const match = rowMdByTitle.get(rawTitle.toLowerCase());
+      const match = findMatchingRowMd(rawTitle);
       let blocks: ParsedBlockInput[] = [];
       let attachmentPaths: string[] = [];
       if (match) {
@@ -1024,9 +1150,9 @@ export function buildNotionImportPlan(entries: Map<string, Uint8Array>): NotionI
 
 /** Builds an import plan directly from a standalone CSV file. */
 export function buildCsvImportPlan(fileName: string, csvText: string): NotionImportPlan {
-  const rows = parseCsv(csvText);
+  const { headers, rows } = parseCsvWithHeaders(csvText);
   const dbTitle = stripNotionId(fileName);
-  const { titleColumn, schema, mapRowProperties } = inferDatabaseSchemaFromRows(rows);
+  const { titleColumn, schema, mapRowProperties } = inferDatabaseSchemaFromRows(rows, headers);
 
   const items: ImportedDatabaseItem[] = rows.map((row) => ({
     title: cleanNotionCellValue(row[titleColumn] ?? '') || 'Untitled',
