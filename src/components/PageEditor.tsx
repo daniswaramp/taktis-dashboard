@@ -1329,6 +1329,7 @@ export function PageEditor({
                 key={blockKeyMapRef.current.get(block.id) ?? block.id}
                 className="group relative flex items-start gap-1.5"
               >
+                {/* Reorder & delete controls */}
                 <div className="mt-1 flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                   <button
                     type="button"
