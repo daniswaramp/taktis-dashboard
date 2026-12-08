@@ -28,7 +28,14 @@ async function uploadAttachmentViaSignedUrl(
     body: JSON.stringify({ name, mime_type: mimeType }),
   });
   if (!urlRes.ok) {
-    throw new Error(`Failed to prepare upload for ${name}`);
+    let detail = '';
+    try {
+      const errData = (await urlRes.json()) as { error?: string };
+      if (errData?.error) detail = `: ${errData.error}`;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(`Failed to prepare upload for ${name}${detail}`);
   }
   const { signed_url, storage_path } = (await urlRes.json()) as {
     signed_url: string;
@@ -41,7 +48,7 @@ async function uploadAttachmentViaSignedUrl(
     body: new Blob([new Uint8Array(bytes)], { type: mimeType }),
   });
   if (!putRes.ok) {
-    throw new Error(`Failed to upload ${name}`);
+    throw new Error(`Failed to upload ${name} (HTTP ${putRes.status})`);
   }
 
   const finRes = await fetch('/api/v1/files', {
@@ -170,11 +177,14 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
 
         const resolvedBlocks = resolveBlocksForApi(p.blocks, uploadedIds);
         if (resolvedBlocks.length > 0) {
-          await fetch(`/api/v1/pages/${data.page.id}/blocks`, {
+          const blocksRes = await fetch(`/api/v1/pages/${data.page.id}/blocks`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ blocks: resolvedBlocks }),
           });
+          if (!blocksRes.ok) {
+            throw new Error(`Failed to import blocks for "${p.title}"`);
+          }
         }
         folderIds.set(p.path.replace(/\.md$/i, ''), data.page.id);
       }
@@ -194,21 +204,13 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             database_schema: db.schema,
           }),
         });
-        if (!dbRes.ok) {
-          const detail = await dbRes
-            .json()
-            .then((b: { error?: string }) => b?.error)
-            .catch(() => undefined);
-          throw new Error(
-            `Failed to create database "${db.title}"${detail ? `: ${detail}` : ` (HTTP ${dbRes.status})`}`
-          );
-        }
+        if (!dbRes.ok) throw new Error(`Failed to create database "${db.title}"`);
         const dbData = (await dbRes.json()) as { page: Page };
         if (!firstPageId) firstPageId = dbData.page.id;
 
         for (const item of db.items) {
           const resolvedBlocks = resolveBlocksForApi(item.blocks, uploadedIds);
-          await fetch(`/api/v1/databases/${dbData.page.id}/items`, {
+          const itemRes = await fetch(`/api/v1/databases/${dbData.page.id}/items`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -217,6 +219,9 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
               blocks: resolvedBlocks,
             }),
           });
+          if (!itemRes.ok) {
+            throw new Error(`Failed to import item "${item.title}" in "${db.title}"`);
+          }
         }
       }
 
