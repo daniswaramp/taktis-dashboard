@@ -176,6 +176,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     client_id: string;
     client_secret: string | null;
   } | null>(null);
+  const [oauthError, setOauthError] = useState<string | null>(null);
   const [newKeyName, setNewKeyName] = useState('');
   const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
@@ -698,6 +699,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     setKeysModalOpen(true);
     setCreatedRawKey(null);
     setCreatedOAuthCreds(null);
+    setOauthError(null);
     setPasswordError(null);
     setPasswordSuccess(false);
     setKeysLoading(true);
@@ -714,6 +716,9 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       if (oauthRes.ok) {
         const oData = (await oauthRes.json()) as { clients: OAuthClientRecord[] };
         setOauthClients(oData.clients ?? []);
+      } else {
+        const errData = (await oauthRes.json().catch(() => ({}))) as { error?: string };
+        setOauthError(errData.error ?? `Failed to load OAuth clients (HTTP ${oauthRes.status})`);
       }
     } catch (err) {
       setShellError(err instanceof Error ? err.message : 'Failed to load API keys');
@@ -726,6 +731,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     e.preventDefault();
     if (!newOAuthName.trim()) return;
     setKeysLoading(true);
+    setOauthError(null);
     try {
       const redirectUris = newOAuthRedirects
         .split(',')
@@ -748,7 +754,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         });
         setNewOAuthName('');
         setNewOAuthRedirects('');
+      } else {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        setOauthError(errData.error ?? `Failed to create OAuth client (HTTP ${res.status})`);
       }
+    } catch (err) {
+      setOauthError(err instanceof Error ? err.message : 'Failed to create OAuth client');
     } finally {
       setKeysLoading(false);
     }
@@ -1752,7 +1763,8 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                     <button
                       type="button"
                       onClick={() => {
-                        setNewOAuthName((prev) => prev || 'Gemini Web');
+                        setOauthError(null);
+                        setNewOAuthName((prev) => prev.trim() || 'Gemini Web');
                         setNewOAuthRedirects(
                           'https://oauth-redirect.googleusercontent.com/r/*, https://oauth-redirect-sandbox.googleusercontent.com/r/*, https://gemini.google.com/app'
                         );
@@ -1790,16 +1802,50 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                     </button>
                   </form>
 
+                  {oauthError && (
+                    <p className="rounded-[4px] border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                      {oauthError}
+                    </p>
+                  )}
+
                   {createdOAuthCreds && (
-                    <div className="space-y-1.5 rounded-[4px] border border-amber-300 bg-amber-50 p-3 text-xs text-neutral-900">
+                    <div className="space-y-2 rounded-[4px] border border-amber-300 bg-amber-50 p-3 text-xs text-neutral-900">
                       <p className="font-semibold text-amber-900">
                         Copy your OAuth credentials now — the secret will not be shown again:
                       </p>
-                      <p className="font-mono text-[11px]">client_id: {createdOAuthCreds.client_id}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <code className="truncate font-mono text-[11px]">
+                          client_id: {createdOAuthCreds.client_id}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => void copyToClipboard(createdOAuthCreds.client_id, 'oauth_id')}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-amber-100"
+                        >
+                          {copiedLabel === 'oauth_id' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                          <span>{copiedLabel === 'oauth_id' ? 'Copied' : 'Copy ID'}</span>
+                        </button>
+                      </div>
                       {createdOAuthCreds.client_secret && (
-                        <p className="font-mono text-[11px]">
-                          client_secret: {createdOAuthCreds.client_secret}
-                        </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <code className="truncate font-mono text-[11px]">
+                            client_secret: {createdOAuthCreds.client_secret}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void copyToClipboard(createdOAuthCreds.client_secret!, 'oauth_secret')
+                            }
+                            className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-amber-100"
+                          >
+                            {copiedLabel === 'oauth_secret' ? (
+                              <Check className="h-3 w-3" />
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                            <span>{copiedLabel === 'oauth_secret' ? 'Copied' : 'Copy Secret'}</span>
+                          </button>
+                        </div>
                       )}
                     </div>
                   )}
