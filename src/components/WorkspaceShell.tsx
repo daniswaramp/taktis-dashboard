@@ -1756,9 +1756,39 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
 
               {settingsTab === 'oauth' && (
                 <>
+                  <div className="n-border space-y-1.5 rounded-[4px] border p-2.5 text-[11.5px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="n-muted truncate">
+                        <strong className="text-neutral-900 dark:text-neutral-100">MCP URL (Claude / AGY):</strong>{' '}
+                        <code className="font-mono">{origin}/api/mcp</code>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void copyToClipboard(`${origin}/api/mcp`, 'mcp_url')}
+                        className="btn-press n-border n-hover inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-2 py-0.5 text-[11px]"
+                      >
+                        {copiedLabel === 'mcp_url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedLabel === 'mcp_url' ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="n-muted truncate">
+                        <strong className="text-neutral-900 dark:text-neutral-100">MCP URL (Gemini Web):</strong>{' '}
+                        <code className="font-mono">{origin}/api/mcp/gemini</code>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void copyToClipboard(`${origin}/api/mcp/gemini`, 'mcp_gemini_url')}
+                        className="btn-press n-border n-hover inline-flex shrink-0 items-center gap-1 rounded-[4px] border px-2 py-0.5 text-[11px]"
+                      >
+                        {copiedLabel === 'mcp_gemini_url' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedLabel === 'mcp_gemini_url' ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="n-muted text-[11.5px]">
-                      Discovery: <code className="font-mono">{origin}/.well-known/oauth-protected-resource</code>
+                    <p className="n-muted text-[11px]">
+                      OAuth Discovery (metadata only): <code className="font-mono">{origin}/.well-known/oauth-protected-resource</code>
                     </p>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button

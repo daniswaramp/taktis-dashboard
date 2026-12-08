@@ -1250,7 +1250,10 @@ export async function handleMcpHttpPost(
 
 export async function handleMcpHttpGet(
   req?: Request,
-  opts?: { resourceMetadataPath?: string }
+  opts?: {
+    resourceMetadataPath?: string;
+    authenticate?: (req: Request) => Promise<AuthContext>;
+  }
 ): Promise<Response> {
   if (req && !req.headers.get('authorization')?.trim()) {
     const origin = getPublicOrigin(req);
@@ -1265,6 +1268,72 @@ export async function handleMcpHttpGet(
         },
       }
     );
+  }
+
+  const accept = req?.headers.get('accept')?.toLowerCase() ?? '';
+  if (req && accept.includes('text/event-stream')) {
+    const origin = getPublicOrigin(req);
+    const metadataPath = opts?.resourceMetadataPath ?? '/.well-known/oauth-protected-resource';
+    try {
+      const authenticate = opts?.authenticate ?? ((r: Request) => requireAuth(r));
+      await authenticate(req);
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 401) {
+        return Response.json(
+          { error: err.message, code: err.code },
+          {
+            status: 401,
+            headers: {
+              ...MCP_CORS_HEADERS,
+              'WWW-Authenticate': `Bearer resource_metadata="${origin}${metadataPath}"`,
+            },
+          }
+        );
+      }
+      return jsonError(err);
+    }
+
+    const endpointPath = new URL(req.url).pathname || '/api/mcp';
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`event: endpoint\ndata: ${endpointPath}\n\n`));
+        const keepalive = setInterval(() => {
+          try {
+            controller.enqueue(encoder.encode(': keepalive\n\n'));
+          } catch {
+            clearInterval(keepalive);
+          }
+        }, 10000);
+        const closeTimer = setTimeout(() => {
+          clearInterval(keepalive);
+          try {
+            controller.close();
+          } catch {
+            // Stream already closed.
+          }
+        }, 25000);
+        req.signal?.addEventListener('abort', () => {
+          clearInterval(keepalive);
+          clearTimeout(closeTimer);
+          try {
+            controller.close();
+          } catch {
+            // Stream already closed.
+          }
+        });
+      },
+    });
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        ...MCP_CORS_HEADERS,
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      },
+    });
   }
 
   return Response.json(

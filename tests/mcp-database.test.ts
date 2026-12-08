@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { GET as getAuthServerSubpath } from '../src/app/.well-known/oauth-authorization-server/[...slug]/route';
 import { GET as getGeminiMetadata } from '../src/app/.well-known/oauth-protected-resource/api/mcp/gemini/route';
 import { GET as getRootMcpMetadata } from '../src/app/.well-known/oauth-protected-resource/mcp/route';
 import { GET as getMcpAliasRoute } from '../src/app/mcp/route';
@@ -225,5 +226,33 @@ describe('MCP database tools & OAuth 401 discovery', () => {
       await getGeminiMetadata(new Request('https://taktis.vercel.com/.well-known/oauth-protected-resource/api/mcp/gemini'))
     ).json()) as { resource: string };
     assert.equal(geminiMeta.resource, 'https://taktis.vercel.com/api/mcp/gemini');
+
+    const authSub = await getAuthServerSubpath(
+      new Request('https://taktis.vercel.app/.well-known/oauth-authorization-server/api/mcp')
+    );
+    assert.equal(authSub.status, 200);
+    const authSubBody = (await authSub.json()) as { issuer: string; token_endpoint: string };
+    assert.equal(authSubBody.issuer, 'https://taktis.vercel.app');
+    assert.equal(authSubBody.token_endpoint, 'https://taktis.vercel.app/api/oauth/token');
+
+    const ac = new AbortController();
+    const sseRes = await handleMcpHttpGet(
+      new Request('https://taktis.vercel.app/api/mcp', {
+        headers: {
+          Authorization: 'Bearer test',
+          Accept: 'text/event-stream',
+        },
+        signal: ac.signal,
+      }),
+      { authenticate: async () => AUTH }
+    );
+    assert.equal(sseRes.status, 200);
+    assert.equal(sseRes.headers.get('content-type'), 'text/event-stream');
+    const reader = sseRes.body?.getReader();
+    const chunk = await reader?.read();
+    ac.abort();
+    const decoded = new TextDecoder().decode(chunk?.value);
+    assert.ok(decoded.includes('event: endpoint'));
+    assert.ok(decoded.includes('data: /api/mcp'));
   });
 });
