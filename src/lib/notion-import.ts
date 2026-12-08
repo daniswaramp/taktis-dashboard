@@ -205,6 +205,7 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
 
   const properties: PropertyDefinition[] = [];
   const mappers: Array<{ col: string; def: PropertyDefinition }> = [];
+  const usedIds = new Set<string>();
 
   for (const col of columns) {
     if (col === titleColumn) continue;
@@ -279,6 +280,17 @@ export function inferDatabaseSchemaFromRows(rows: Array<Record<string, string>>)
         def = { id, name: col, type: 'person' };
       }
     }
+
+    // Several columns can map to the same well-known id (status, priority,
+    // due_date) or slugify to the same id. Property ids must be unique, so
+    // fall back to the column's own id and then add a numeric suffix.
+    if (usedIds.has(def.id)) {
+      const base = id;
+      let candidate = base;
+      for (let n = 2; usedIds.has(candidate); n++) candidate = `${base}_${n}`;
+      def = { ...def, id: candidate };
+    }
+    usedIds.add(def.id);
 
     properties.push(def);
     mappers.push({ col, def });

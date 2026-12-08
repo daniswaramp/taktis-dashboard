@@ -194,7 +194,15 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             database_schema: db.schema,
           }),
         });
-        if (!dbRes.ok) throw new Error(`Failed to create database "${db.title}"`);
+        if (!dbRes.ok) {
+          const detail = await dbRes
+            .json()
+            .then((b: { error?: string }) => b?.error)
+            .catch(() => undefined);
+          throw new Error(
+            `Failed to create database "${db.title}"${detail ? `: ${detail}` : ` (HTTP ${dbRes.status})`}`
+          );
+        }
         const dbData = (await dbRes.json()) as { page: Page };
         if (!firstPageId) firstPageId = dbData.page.id;
 

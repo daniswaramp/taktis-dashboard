@@ -9,6 +9,7 @@ import {
   parseNotionMarkdownToBlocks,
   stripNotionId,
 } from '../src/lib/notion-import';
+import { validateDatabaseSchema } from '../src/lib/types';
 
 describe('Notion ZIP export importer', () => {
   it('strips 32-char hex Notion IDs and _all suffix from filenames', () => {
@@ -29,6 +30,38 @@ describe('Notion ZIP export importer', () => {
     assert.equal(rows[0].Name, 'Build "Core", v1');
     assert.equal(rows[0].Status, 'In Progress');
     assert.equal(rows[0].Tags, 'backend, api');
+  });
+
+  it('keeps property ids unique when several columns map to the same well-known id', () => {
+    const rows = [
+      {
+        Name: 'Proposal A',
+        'Review Status': 'Draft',
+        'Approval State': 'Pending',
+        'Due Date': '2026-01-05',
+        'Review Due': '2026-01-02',
+        'Version': 'v1',
+        'Version!': 'v1',
+      },
+      {
+        Name: 'Proposal B',
+        'Review Status': 'Final',
+        'Approval State': 'Approved',
+        'Due Date': '2026-02-05',
+        'Review Due': '2026-02-01',
+        'Version': 'v2',
+        'Version!': 'v2',
+      },
+    ];
+    const { schema, mapRowProperties } = inferDatabaseSchemaFromRows(rows);
+    const ids = schema.properties.map((p) => p.id);
+    assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.join(',')}`);
+    assert.doesNotThrow(() => validateDatabaseSchema(schema));
+
+    // Every column keeps its own value instead of overwriting another column's.
+    const props = mapRowProperties(rows[0]);
+    assert.equal(props.due_date, '2026-01-05');
+    assert.equal(Object.keys(props).length, schema.properties.length);
   });
 
   it('infers database schema from CSV rows and maps row properties', () => {
