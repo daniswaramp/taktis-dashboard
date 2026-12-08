@@ -263,7 +263,7 @@ export function SlashMenu({
     <div
       role="listbox"
       aria-label="Slash commands"
-      className="anim-modal-in n-surface n-border z-30 mt-1 w-72 overflow-hidden rounded-lg border shadow-xl"
+      className="n-surface n-border z-30 mt-1 w-72 overflow-hidden rounded-lg border shadow-xl"
     >
       <div className="n-border n-muted flex items-center justify-between border-b px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider">
         <span>Insert block</span>

@@ -243,9 +243,9 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
       role="dialog"
       aria-modal="true"
       aria-label="Import from Notion"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
     >
-      <div className="w-full max-w-lg rounded-xl border border-neutral-200 bg-white p-5 shadow-xl">
+      <div className="anim-modal-in n-surface n-border w-full max-w-lg rounded-xl border p-5 shadow-xl">
         <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
           <div>
             <h2 className="text-base font-semibold text-neutral-900">Import from Notion (.zip)</h2>
@@ -257,7 +257,7 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             type="button"
             onClick={onClose}
             disabled={importing}
-            className="rounded px-2 py-1 text-sm text-neutral-500 hover:bg-neutral-100"
+            className="btn-press n-muted n-hover rounded px-2 py-1 text-sm"
           >
             ×
           </button>
@@ -314,7 +314,7 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             type="button"
             onClick={onClose}
             disabled={importing}
-            className="rounded-lg border border-neutral-200 bg-white px-4 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+            className="btn-press n-border n-hover rounded-lg border px-4 py-1.5 text-xs font-medium disabled:opacity-50"
           >
             Cancel
           </button>
@@ -322,7 +322,7 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             type="button"
             onClick={() => void handleImport()}
             disabled={!plan || importing}
-            className="rounded-lg bg-neutral-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+            className="btn-press rounded-lg bg-[#2383E2] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
           >
             {importing ? 'Importing...' : 'Start Import'}
           </button>
