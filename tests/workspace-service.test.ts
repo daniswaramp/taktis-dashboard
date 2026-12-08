@@ -198,7 +198,7 @@ function createFakeDb(seed: Partial<FakeTables> = {}): { db: WorkspaceDb; tables
 }
 
 describe('workspace service: pages & bulk tree', () => {
-  it('createPagesBulk creates a 2-level nested tree with parent_id links and ordered blocks', async () => {
+  it('createPagesBulk creates a 1-subpage-level tree and rejects deeper multi-layer nesting', async () => {
     const { db, tables } = createFakeDb();
 
     const result = await createPagesBulk(
@@ -214,12 +214,6 @@ describe('workspace service: pages & bulk tree', () => {
             {
               title: 'Meeting Notes',
               blocks: [{ type: 'paragraph', content: { text: 'Day 1 notes' } }],
-              children: [
-                {
-                  title: 'Action Items',
-                  blocks: [{ type: 'bullet_list', content: { text: 'Send deck' } }],
-                },
-              ],
             },
           ],
         },
@@ -228,10 +222,10 @@ describe('workspace service: pages & bulk tree', () => {
       db
     );
 
-    assert.equal(result.pages.length, 3);
-    assert.equal(result.blocksCreated, 4);
+    assert.equal(result.pages.length, 2);
+    assert.equal(result.blocksCreated, 3);
 
-    const [root, child, grandchild] = result.pages;
+    const [root, child] = result.pages;
     assert.equal(root.title, 'Project Alpha');
     assert.equal(root.parent_id, null);
     assert.equal(root.created_by, 'owner@example.com');
@@ -239,8 +233,25 @@ describe('workspace service: pages & bulk tree', () => {
     assert.equal(child.title, 'Meeting Notes');
     assert.equal(child.parent_id, root.id);
 
-    assert.equal(grandchild.title, 'Action Items');
-    assert.equal(grandchild.parent_id, child.id);
+    await assert.rejects(
+      () =>
+        createPagesBulk(
+          [
+            {
+              title: 'Root',
+              children: [
+                {
+                  title: 'Sub-page',
+                  children: [{ title: 'Too Deep Sub-sub-page' }],
+                },
+              ],
+            },
+          ],
+          'owner@example.com',
+          db
+        ),
+      (err: unknown) => err instanceof HttpError && err.code === 'MAX_DEPTH_EXCEEDED'
+    );
 
     const rootBlocks = tables.blocks
       .filter((b) => b.page_id === root.id)
@@ -280,30 +291,36 @@ describe('workspace service: pages & bulk tree', () => {
     assert.equal(pages.length, 0);
   });
 
-  it('updatePage rejects self-parenting and cyclic ancestor hierarchies with HttpError 400', async () => {
+  it('updatePage rejects self-parenting, cycles, and >1 sub-page nesting with HttpError 400', async () => {
     const { db } = createFakeDb();
     const a = await createPage({ title: 'A', actor: 'owner@example.com' }, db);
     const b = await createPage({ title: 'B', parent_id: a.id, actor: 'owner@example.com' }, db);
-    const c = await createPage({ title: 'C', parent_id: b.id, actor: 'owner@example.com' }, db);
+    const c = await createPage({ title: 'C', actor: 'owner@example.com' }, db);
 
     await assert.rejects(
       () => updatePage(a.id, { parent_id: a.id }, db),
-      (err: unknown) => err instanceof HttpError && err.status === 400
+      (err: unknown) => err instanceof HttpError && err.code === 'CYCLIC_HIERARCHY'
     );
 
     await assert.rejects(
       () => updatePage(a.id, { parent_id: b.id }, db),
-      (err: unknown) => err instanceof HttpError && err.status === 400
+      (err: unknown) => err instanceof HttpError && err.code === 'CYCLIC_HIERARCHY'
     );
 
     await assert.rejects(
+      () => createPage({ title: 'TooDeep', parent_id: b.id, actor: 'owner@example.com' }, db),
+      (err: unknown) => err instanceof HttpError && err.code === 'MAX_DEPTH_EXCEEDED'
+    );
+
+    // Moving a root page that already has children under another root also exceeds depth 1
+    await assert.rejects(
       () => updatePage(a.id, { parent_id: c.id }, db),
-      (err: unknown) => err instanceof HttpError && err.status === 400
+      (err: unknown) => err instanceof HttpError && err.code === 'MAX_DEPTH_EXCEEDED'
     );
 
     // Non-existent parent throws 404
     await assert.rejects(
-      () => updatePage(a.id, { parent_id: 'missing-id' }, db),
+      () => updatePage(c.id, { parent_id: 'missing-id' }, db),
       (err: unknown) => err instanceof HttpError && err.status === 404
     );
   });

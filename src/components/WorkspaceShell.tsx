@@ -43,6 +43,7 @@ import {
 import { formatFileSize, TextFileEditorModal, uploadFileViaSignedUrl } from './FileBlock';
 import { NotionImportModal } from './NotionImportModal';
 import { PageEditor } from './PageEditor';
+import { isIconImageUrl, PageIcon } from './PageIconPicker';
 
 interface ReminderItem {
   block_id: string;
@@ -76,14 +77,59 @@ function buildPageTree(pages: Page[]): PageNode[] {
   for (const node of byId.values()) {
     const parentId = node.page.parent_id;
     const parentNode = parentId ? byId.get(parentId) : undefined;
-    if (parentNode && parentId !== node.page.id) {
-      parentNode.children.push(node);
-    } else {
+    if (!parentNode || parentId === node.page.id) {
       roots.push(node);
+      continue;
     }
+    // Keep database items inside DatabaseView rather than cluttering sidebar sub-tree depth.
+    if (parentNode.page.is_database) {
+      continue;
+    }
+    // Flatten any legacy >1-layer descendants so sidebar shows at most Page -> Sub-page.
+    if (parentNode.page.parent_id !== null) {
+      const topParent = byId.get(parentNode.page.parent_id);
+      if (topParent && !topParent.page.is_database) {
+        topParent.children.push(node);
+      } else {
+        roots.push(node);
+      }
+      continue;
+    }
+    parentNode.children.push(node);
   }
 
   return roots;
+}
+
+function startHorizontalResize(
+  startX: number,
+  initialWidth: number,
+  direction: 1 | -1,
+  min: number,
+  max: number,
+  onWidth: (w: number) => void,
+  storageKey: string
+) {
+  let latest = initialWidth;
+  document.body.style.userSelect = 'none';
+  document.body.style.cursor = 'col-resize';
+  const onMove = (ev: MouseEvent) => {
+    latest = Math.min(max, Math.max(min, Math.round(initialWidth + (ev.clientX - startX) * direction)));
+    onWidth(latest);
+  };
+  const onUp = () => {
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    window.removeEventListener('mousemove', onMove);
+    window.removeEventListener('mouseup', onUp);
+    try {
+      window.localStorage.setItem(storageKey, String(latest));
+    } catch {
+      // Ignore storage errors.
+    }
+  };
+  window.addEventListener('mousemove', onMove);
+  window.addEventListener('mouseup', onUp);
 }
 
 function extractBlockSnippet(block: Block): string {
@@ -184,6 +230,8 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [origin, setOrigin] = useState('https://your-workspace.vercel.app');
 
   const [shellError, setShellError] = useState<string | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(240);
+  const [drawerWidth, setDrawerWidth] = useState<number>(320);
 
   const activePageIdRef = useRef<string | null>(null);
   activePageIdRef.current = activePageId;
@@ -202,11 +250,40 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         if (savedTheme === 'dark') {
           setDarkMode(true);
         }
+        const savedSidebarW = Number(window.localStorage.getItem('sb:sidebar-width'));
+        if (Number.isFinite(savedSidebarW) && savedSidebarW >= 180 && savedSidebarW <= 480) {
+          setSidebarWidth(savedSidebarW);
+        }
+        const savedDrawerW = Number(window.localStorage.getItem('sb:drawer-width'));
+        if (Number.isFinite(savedDrawerW) && savedDrawerW >= 260 && savedDrawerW <= 640) {
+          setDrawerWidth(savedDrawerW);
+        }
       } catch {
         // Ignore storage restrictions.
       }
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = activePage?.title ? `${activePage.title} · Taktis` : 'Taktis Second Brain';
+    let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'icon';
+      document.head.appendChild(link);
+    }
+    const icon = activePage?.icon?.trim();
+    if (!icon) {
+      link.href = '/taktis-logo.svg';
+    } else if (isIconImageUrl(icon)) {
+      link.href = icon;
+    } else {
+      const safeEmoji = icon.replace(/[<>&"']/g, '');
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text y="50%" x="50%" dominant-baseline="central" text-anchor="middle" font-size="48">${safeEmoji}</text></svg>`;
+      link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    }
+  }, [activePage?.id, activePage?.title, activePage?.icon]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -863,25 +940,21 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             onClick={() => selectPage(node.page.id)}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
           >
-            {node.page.icon ? (
-              <span className="shrink-0 text-xs">{node.page.icon}</span>
-            ) : node.page.is_database ? (
-              <Database className="n-muted h-3.5 w-3.5 shrink-0" />
-            ) : (
-              <FileText className="n-muted h-3.5 w-3.5 shrink-0" />
-            )}
+            <PageIcon icon={node.page.icon} isDatabase={node.page.is_database} size="xs" />
             <span className="truncate">{node.page.title || 'Untitled'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => void handleCreatePage({ parentId: node.page.id })}
-            title="Add sub-page"
-            aria-label={`Add sub-page under ${node.page.title}`}
-            className="btn-press n-muted n-hover shrink-0 rounded-[3px] p-0.5 opacity-0 transition-opacity duration-120 group-hover:opacity-100 focus:opacity-100"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+          {depth === 0 && !node.page.is_database && (
+            <button
+              type="button"
+              onClick={() => void handleCreatePage({ parentId: node.page.id })}
+              title="Add sub-page"
+              aria-label={`Add sub-page under ${node.page.title}`}
+              className="btn-press n-muted n-hover shrink-0 rounded-[3px] p-0.5 opacity-0 transition-opacity duration-120 group-hover:opacity-100 focus:opacity-100"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         {hasChildren && (
@@ -923,10 +996,30 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       )}
 
       <aside
-        className={`n-sidebar fixed inset-y-0 left-0 z-40 flex w-[240px] shrink-0 flex-col border-r md:static ${
+        style={{ '--sidebar-w': `${sidebarWidth}px` } as React.CSSProperties}
+        className={`n-sidebar fixed inset-y-0 left-0 z-40 flex w-[260px] shrink-0 flex-col border-r md:relative md:[width:var(--sidebar-w)] ${
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        } ${sidebarCollapsed ? 'md:-ml-[240px]' : 'md:translate-x-0'}`}
+        } ${sidebarCollapsed ? 'md:[margin-left:calc(var(--sidebar-w)*-1)]' : 'md:ml-0 md:translate-x-0'}`}
       >
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          title="Drag to resize sidebar"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            startHorizontalResize(
+              e.clientX,
+              sidebarWidth,
+              1,
+              180,
+              480,
+              setSidebarWidth,
+              'sb:sidebar-width'
+            );
+          }}
+          className="hidden md:block absolute right-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[#2383E2]/40 transition-colors"
+        />
         <div className="flex items-center justify-between px-3 py-2.5">
           <button
             type="button"
@@ -1169,8 +1262,15 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                 <PanelLeft className="h-4 w-4" />
               </button>
             )}
-            <span className="truncate text-[13px] font-medium">
-              {activePage ? `${activePage.icon ? `${activePage.icon} ` : ''}${activePage.title}` : 'Taktis'}
+            <span className="inline-flex min-w-0 items-center gap-1.5 truncate text-[13px] font-medium">
+              {activePage ? (
+                <>
+                  <PageIcon icon={activePage.icon} isDatabase={activePage.is_database} size="xs" />
+                  <span className="truncate">{activePage.title}</span>
+                </>
+              ) : (
+                'Taktis'
+              )}
             </span>
           </div>
           <div className="flex items-center gap-1">
@@ -1270,7 +1370,29 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           </main>
 
           {activeDrawer !== 'none' && (
-            <aside className="anim-panel-in n-sidebar n-border fixed inset-x-0 bottom-0 top-20 z-30 flex w-full flex-col rounded-t-xl border-t shadow-xl md:inset-x-auto md:top-0 md:static md:w-80 md:shrink-0 md:rounded-none md:border-t-0 md:border-l">
+            <aside
+              style={{ '--drawer-w': `${drawerWidth}px` } as React.CSSProperties}
+              className="anim-panel-in n-sidebar n-border fixed inset-x-0 bottom-0 top-20 z-30 flex w-full flex-col rounded-t-xl border-t shadow-xl md:relative md:inset-x-auto md:top-0 md:[width:var(--drawer-w)] md:shrink-0 md:rounded-none md:border-t-0 md:border-l"
+            >
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize side panel"
+                title="Drag to resize side panel"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  startHorizontalResize(
+                    e.clientX,
+                    drawerWidth,
+                    -1,
+                    260,
+                    640,
+                    setDrawerWidth,
+                    'sb:drawer-width'
+                  );
+                }}
+                className="hidden md:block absolute left-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[#2383E2]/40 transition-colors"
+              />
               {activeDrawer === 'reminders' ? (
                 <>
                   <div className="n-border flex items-center justify-between border-b px-4 py-3">

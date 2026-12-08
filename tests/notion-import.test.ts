@@ -10,8 +10,10 @@ import {
   parseCsv,
   parseCsvWithHeaders,
   parseNotionMarkdownToBlocks,
+  pickFlatImportFolder,
   stripNotionId,
 } from '../src/lib/notion-import';
+import { DATABASE_VIEW_TYPES } from '../src/lib/types';
 
 describe('Notion ZIP export importer', () => {
   it('strips 32-char hex Notion IDs and _all suffix from filenames', () => {
@@ -256,5 +258,24 @@ describe('Notion ZIP export importer', () => {
     assert.equal(blocks[0].content._import_page_path, 'TAKTIS/Sub Page 11111111111111111111111111111111.md');
     assert.equal(blocks[1].type, 'bullet_list');
     assert.equal(blocks[1].content.text, 'See Sub Page for details');
+  });
+
+  it('flattens deep Notion folders to 1 root folder and supports all 10 database view types', () => {
+    assert.deepEqual(
+      pickFlatImportFolder('Private & Shared/TAKTIS 429d928e771081da81fac7789be6259c/Projects/Client Projects'),
+      { key: 'taktis', title: 'TAKTIS' }
+    );
+    assert.deepEqual(DATABASE_VIEW_TYPES, [
+      'kanban',
+      'table',
+      'board',
+      'gallery',
+      'list',
+      'chart',
+      'dashboard',
+      'timeline',
+      'feed',
+      'calendar',
+    ]);
   });
 });

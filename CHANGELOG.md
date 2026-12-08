@@ -4,6 +4,17 @@ All notable changes to **Taktis Second Brain Workspace** are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-08
+
+### Added
+- **Markdown Loading & Rendering:** Added shared `src/lib/markdown.tsx` renderer, inline/paste Markdown support in `PageEditor`, inline `.md` / `.csv` / `.txt` previews in `FileBlock`, and one-click `Insert into page` for uploaded `.md` files.
+- **Hold-and-Drag Side Panel Resizing:** Added draggable resize handles (`cursor-col-resize`, persisted in `localStorage`) to the left sidebar, right drawer, and database side-peek panel.
+- **Full-Canvas Drag-and-Drop File Upload:** Capture-phase drag-and-drop across the entire page canvas (including margins and over text blocks) plus explicit `Upload / Drop files` action.
+- **Fit to Width Everywhere:** Added `Fit width` toggle directly in `DatabaseView` toolbar synced with page-level `Fit to width` for fixed proportional tables and responsive boards.
+- **Page & Sub-page Favicon Picker:** Added `PageIconPicker` with preset emojis, custom emoji, and website domain/URL favicon resolution across page headers, sub-pages, sidebar, databases, and browser tab favicon.
+- **All 10 Database Views:** Expanded `database_views` schema & UI to support `kanban`, `table`, `board`, `gallery`, `list`, `chart`, `dashboard`, `timeline`, `feed`, and `calendar` views.
+- **Flat Page Hierarchy Guard:** Flattened legacy multi-layer workspace pages (`depth <= 1`) and enforced max 1 sub-page layer (`page -> sub-page`) in workspace service, UI, and Notion ZIP importer.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added

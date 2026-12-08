@@ -5,7 +5,7 @@ import {
   buildCsvImportPlan,
   buildNotionImportPlan,
   extractNotionZipEntries,
-  normalizeNotionPathKey,
+  pickFlatImportFolder,
   stripNotionId,
   type ParsedBlockInput,
 } from '@/lib/notion-import';
@@ -83,24 +83,19 @@ export async function POST(req: Request): Promise<Response> {
 
     const folderPageIds = new Map<string, string>();
     const ensureFolder = async (folderPath: string | null): Promise<string | null> => {
-      if (!folderPath) return rootParentId;
-      const normKey = normalizeNotionPathKey(folderPath);
-      const existing = folderPageIds.get(normKey) ?? folderPageIds.get(folderPath);
+      const flat = pickFlatImportFolder(folderPath);
+      if (!flat) return rootParentId;
+      if (rootParentId !== null) return rootParentId;
+      const existing = folderPageIds.get(flat.key);
       if (existing) return existing;
 
-      const parentDir = folderPath.includes('/')
-        ? folderPath.slice(0, folderPath.lastIndexOf('/'))
-        : null;
-      const parentId = await ensureFolder(parentDir);
-      const folderName = stripNotionId(folderPath.split('/').pop() ?? 'Folder');
       const created = await createPage({
-        title: folderName,
-        parent_id: parentId,
+        title: flat.title,
+        parent_id: null,
         icon: '📁',
         actor: auth.actor,
       });
-      folderPageIds.set(folderPath, created.id);
-      if (normKey) folderPageIds.set(normKey, created.id);
+      folderPageIds.set(flat.key, created.id);
       return created.id;
     };
 
@@ -145,10 +140,9 @@ export async function POST(req: Request): Promise<Response> {
         importedPageIds.set(p.id, created.id);
         pendingPageBlocks.push({ id: created.id, blocks: p.blocks });
 
-        const folderKey = p.path.replace(/\.md$/i, '');
-        folderPageIds.set(folderKey, created.id);
-        const normKey = normalizeNotionPathKey(p.path);
-        if (normKey) folderPageIds.set(normKey, created.id);
+        if (parentId === null) {
+          folderPageIds.set(stripNotionId(p.title).toLowerCase(), created.id);
+        }
       } else {
         const db = entry.db;
         const parentId = await ensureFolder(db.parentPath);
@@ -165,8 +159,6 @@ export async function POST(req: Request): Promise<Response> {
         if (parentId === rootParentId) rootPageIds.push(dbPage.id);
 
         importedPageIds.set(db.id, dbPage.id);
-        const dbNormKey = normalizeNotionPathKey(db.id);
-        if (dbNormKey) folderPageIds.set(dbNormKey, dbPage.id);
 
         await createDatabaseView(dbPage.id, { name: 'Table', view_type: 'table' });
         await createDatabaseView(dbPage.id, {
@@ -186,10 +178,6 @@ export async function POST(req: Request): Promise<Response> {
           pagesCreated++;
           if (item.sourcePath) {
             importedPageIds.set(item.sourcePath, createdItem.page.id);
-            const itemFolderKey = item.sourcePath.replace(/\.md$/i, '');
-            folderPageIds.set(itemFolderKey, createdItem.page.id);
-            const itemNormKey = normalizeNotionPathKey(item.sourcePath);
-            if (itemNormKey) folderPageIds.set(itemNormKey, createdItem.page.id);
           }
           if (item.blocks.length > 0) {
             pendingPageBlocks.push({ id: createdItem.page.id, blocks: item.blocks });

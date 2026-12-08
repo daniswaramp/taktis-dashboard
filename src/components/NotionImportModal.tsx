@@ -6,6 +6,7 @@ import {
   buildNotionImportPlan,
   extractNotionZipEntries,
   normalizeNotionPathKey,
+  pickFlatImportFolder,
   stripNotionId,
   type NotionImportPlan,
   type ParsedBlockInput,
@@ -304,25 +305,19 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
 
       const folderIds = new Map<string, string>();
       const ensureFolder = async (folderPath: string | null): Promise<string | null> => {
-        if (!folderPath) return null;
-        const normKey = normalizeNotionPathKey(folderPath);
-        const existing = folderIds.get(normKey) ?? folderIds.get(folderPath);
+        const flat = pickFlatImportFolder(folderPath);
+        if (!flat) return null;
+        const existing = folderIds.get(flat.key);
         if (existing) return existing;
 
-        const parentDir = folderPath.includes('/')
-          ? folderPath.slice(0, folderPath.lastIndexOf('/'))
-          : null;
-        const parentId = await ensureFolder(parentDir);
-        const title = stripNotionId(folderPath.split('/').pop() ?? 'Folder');
         const res = await fetch('/api/v1/pages', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, parent_id: parentId, icon: '📁' }),
+          body: JSON.stringify({ title: flat.title, parent_id: null, icon: '📁' }),
         });
-        if (!res.ok) throw new Error(`Failed to create folder "${title}"`);
+        if (!res.ok) throw new Error(`Failed to create folder "${flat.title}"`);
         const data = (await res.json()) as { page: Page };
-        folderIds.set(folderPath, data.page.id);
-        if (normKey) folderIds.set(normKey, data.page.id);
+        folderIds.set(flat.key, data.page.id);
         return data.page.id;
       };
 
@@ -371,9 +366,9 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
           importedPageIds.set(p.id, data.page.id);
           pendingPageBlocks.push({ pageId: data.page.id, title: p.title, blocks: p.blocks });
 
-          folderIds.set(p.path.replace(/\.md$/i, ''), data.page.id);
-          const normKey = normalizeNotionPathKey(p.path);
-          if (normKey) folderIds.set(normKey, data.page.id);
+          if (parentId === null) {
+            folderIds.set(stripNotionId(p.title).toLowerCase(), data.page.id);
+          }
         } else {
           const db = entry.db;
           setProgress(`Creating database "${db.title}"...`);

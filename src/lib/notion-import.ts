@@ -57,6 +57,20 @@ export function stripNotionId(rawName: string): string {
   return cleaned || 'Untitled';
 }
 
+/** Returns the single top-level root folder key for Notion imports so hierarchy stays at max 2 levels (page -> sub-page). */
+export function pickFlatImportFolder(folderPath: string | null): { key: string; title: string } | null {
+  if (!folderPath) return null;
+  const segs = folderPath.split('/').filter(Boolean);
+  if (segs.length === 0) return null;
+  const meaningful =
+    segs.find((s) => !/^private\s*&\s*shared$/i.test(stripNotionId(s))) ?? segs[0];
+  const title = stripNotionId(meaningful);
+  return {
+    key: title.toLowerCase(),
+    title,
+  };
+}
+
 /** Normalizes a Notion archive path by stripping extensions and 32-char IDs from every segment. */
 export function normalizeNotionPathKey(rawPath: string): string {
   return rawPath

@@ -39,7 +39,7 @@ create table if not exists public.database_views (
   id uuid primary key default gen_random_uuid(),
   database_id uuid not null references public.pages(id) on delete cascade,
   name text not null default 'Default View',
-  view_type text not null default 'table' check (view_type in ('table', 'board', 'list', 'calendar')),
+  view_type text not null default 'table' check (view_type in ('kanban', 'table', 'board', 'gallery', 'list', 'chart', 'dashboard', 'timeline', 'feed', 'calendar')),
   config jsonb not null default '{}'::jsonb,
   position double precision not null default 0,
   created_at timestamptz not null default now(),

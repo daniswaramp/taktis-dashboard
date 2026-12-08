@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { hasMarkdownSyntax, renderInlineMarkdown } from '@/lib/markdown';
+import { parseNotionMarkdownToBlocks, stripNotionId } from '@/lib/notion-import';
 import {
   type Block,
   type BlockType,
@@ -12,6 +14,7 @@ import {
 import { DatabaseView } from './DatabaseView';
 import { FileBlock, uploadFileViaSignedUrl } from './FileBlock';
 import { createDefaultKanbanContent, KanbanBlock } from './KanbanBlock';
+import { PageIcon, PageIconPicker } from './PageIconPicker';
 import { filterSlashCommands, SlashMenu, type SlashCommandItem } from './SlashMenu';
 
 const TEXT_SPLIT_TYPES: ReadonlySet<BlockType> = new Set([
@@ -85,69 +88,15 @@ function getBlockText(block: Block): string {
   return typeof val === 'string' ? val : '';
 }
 
-const INLINE_MD_RE = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*|\[[^\]]+\]\(https?:\/\/[^)]+\))/;
-
-function renderInlineMarkdownNodes(text: string): React.ReactNode {
-  const tokenRe = /\*\*([^*]+)\*\*|`([^`]+)`|\*([^*\n]+)\*|\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g;
-  const nodes: React.ReactNode[] = [];
-  let lastIdx = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-
-  while ((match = tokenRe.exec(text)) !== null) {
-    if (match.index > lastIdx) {
-      nodes.push(text.slice(lastIdx, match.index));
-    }
-    if (match[1] !== undefined) {
-      nodes.push(
-        <strong key={`b-${key++}`} className="font-semibold">
-          {match[1]}
-        </strong>
-      );
-    } else if (match[2] !== undefined) {
-      nodes.push(
-        <code
-          key={`c-${key++}`}
-          className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[0.88em] text-rose-700"
-        >
-          {match[2]}
-        </code>
-      );
-    } else if (match[3] !== undefined) {
-      nodes.push(
-        <em key={`i-${key++}`} className="italic">
-          {match[3]}
-        </em>
-      );
-    } else if (match[4] !== undefined && match[5] !== undefined) {
-      nodes.push(
-        <a
-          key={`a-${key++}`}
-          href={match[5]}
-          target="_blank"
-          rel="noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="underline decoration-neutral-400 underline-offset-2 hover:text-[#2383E2]"
-        >
-          {match[4]}
-        </a>
-      );
-    }
-    lastIdx = match.index + match[0].length;
-  }
-
-  if (lastIdx < text.length) {
-    nodes.push(text.slice(lastIdx));
-  }
-  return nodes;
-}
-
 function AutoResizeTextarea({
   value,
   onChange,
   onKeyDown,
+  onPaste,
   onFocus,
   onBlur,
+  onNavigateLink,
+  plainTextOnly = false,
   placeholder,
   className,
   textareaRef,
@@ -156,8 +105,11 @@ function AutoResizeTextarea({
   value: string;
   onChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void;
   onKeyDown?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  onPaste?: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onFocus?: () => void;
   onBlur?: () => void;
+  onNavigateLink?: (target: string, label: string) => void;
+  plainTextOnly?: boolean;
   placeholder?: string;
   className?: string;
   textareaRef?: (el: HTMLTextAreaElement | null) => void;
@@ -173,7 +125,7 @@ function AutoResizeTextarea({
     el.style.height = `${el.scrollHeight}px`;
   }, [value, editing]);
 
-  const showPreview = !editing && value.length > 0 && INLINE_MD_RE.test(value);
+  const showPreview = !plainTextOnly && !editing && value.length > 0 && hasMarkdownSyntax(value);
 
   return (
     <div className="relative w-full">
@@ -187,7 +139,7 @@ function AutoResizeTextarea({
           }}
           className={`w-full cursor-text whitespace-pre-wrap break-words ${className ?? ''}`}
         >
-          {renderInlineMarkdownNodes(value)}
+          {renderInlineMarkdown(value, { onNavigateLink })}
         </div>
       )}
       <textarea
@@ -199,6 +151,7 @@ function AutoResizeTextarea({
         value={value}
         onChange={onChange}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
         onFocus={() => {
           setEditing(true);
           onFocus?.();
@@ -297,6 +250,7 @@ export function PageEditor({
   );
   const blockInputRefs = useRef<Map<string, HTMLElement>>(new Map());
   const slashFileInputRef = useRef<HTMLInputElement | null>(null);
+  const multiFileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingFileSlashRef = useRef<{ blockId: string; replaceCurrent: boolean } | null>(null);
 
   useEffect(() => {
@@ -904,6 +858,10 @@ export function PageEditor({
     }
 
     if (item.action === 'child_page') {
+      if (pageRef.current.parent_id !== null) {
+        setErrorBanner('Sub-pages cannot create sub-pages (max 1 sub-page level).');
+        return;
+      }
       if (isEmptyAfterStrip) {
         cancelPendingBlockSave(blockId);
       } else {
@@ -924,12 +882,14 @@ export function PageEditor({
         updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
       }
       try {
+        // Keep database at root when current page is already a sub-page to avoid multi-layer nesting.
+        const dbParentId = pageRef.current.parent_id ? null : targetPageId;
         const dbRes = await fetch('/api/v1/pages', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             title: 'Project Database',
-            parent_id: targetPageId,
+            parent_id: dbParentId,
             icon: '⊞',
             is_database: true,
           }),
@@ -1037,6 +997,57 @@ export function PageEditor({
         setUploadingBanner(null);
       }
     }
+  };
+
+  const handleMarkdownLinkNavigate = (target: string, label: string) => {
+    const cleanTarget = stripNotionId(decodeURIComponent(target).split('/').pop() ?? target).toLowerCase();
+    const cleanLabel = label.trim().toLowerCase();
+    const matched = allPages.find((p) => {
+      if (p.archived || p.is_template) return false;
+      const t = p.title.trim().toLowerCase();
+      return t === cleanTarget || t === cleanLabel;
+    });
+    if (matched) {
+      onSelectPage(matched.id);
+    }
+  };
+
+  const insertMarkdownContent = async (markdown: string, replaceBlockId?: string) => {
+    const targetPageId = page.id;
+    const parsed = parseNotionMarkdownToBlocks(markdown);
+    const validBlocks = parsed.blocks.filter(
+      (b) => b.type !== 'file' && b.type !== 'child_page' && b.type !== 'database_view'
+    );
+    if (validBlocks.length === 0) return;
+    try {
+      if (replaceBlockId) {
+        cancelPendingBlockSave(replaceBlockId);
+        await deleteBlockById(replaceBlockId, false);
+      }
+      const res = await fetch(`/api/v1/pages/${targetPageId}/blocks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ blocks: validBlocks }),
+      });
+      if (!res.ok) throw new Error('Failed to load markdown blocks');
+      if (mountedPageIdRef.current === targetPageId) {
+        await onReloadPage();
+      }
+    } catch (err) {
+      if (mountedPageIdRef.current === targetPageId) {
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to load markdown');
+      }
+    }
+  };
+
+  const handleTextPaste = (block: Block, e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = e.clipboardData.getData('text/plain');
+    if (!pasted || !pasted.includes('\n')) return;
+    const isMdBlock = /(^|\n)\s*(#{1,3}\s+|[-*+]\s+|\d+\.\s+|>\s+|```|---|\*\*\*|<aside)/m.test(pasted);
+    if (!isMdBlock) return;
+    e.preventDefault();
+    const isCurrentEmpty = getBlockText(block).trim() === '';
+    void insertMarkdownContent(pasted, isCurrentEmpty ? block.id : undefined);
   };
 
   const handlePageLevelFileDrop = async (fileList: FileList) => {
@@ -1148,12 +1159,17 @@ export function PageEditor({
     }
   };
 
+  const hasDraggedFiles = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer?.types ?? []).includes('Files') ||
+    (e.dataTransfer?.files?.length ?? 0) > 0;
+
   return (
     <div
-      onDragOver={(e) => {
-        if (e.dataTransfer.types.includes('Files')) {
+      onDragOverCapture={(e) => {
+        if (hasDraggedFiles(e)) {
           e.preventDefault();
-          setPageDropActive(true);
+          e.stopPropagation();
+          if (!pageDropActive) setPageDropActive(true);
         }
       }}
       onDragLeave={(e) => {
@@ -1161,36 +1177,52 @@ export function PageEditor({
           setPageDropActive(false);
         }
       }}
-      onDrop={(e) => {
-        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      onDropCapture={(e) => {
+        if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
           e.preventDefault();
+          e.stopPropagation();
           setPageDropActive(false);
           void handlePageLevelFileDrop(e.dataTransfer.files);
         }
       }}
-      className={`relative mx-auto flex min-h-full w-full flex-col py-8 transition-[max-width,padding] duration-150 ${
-        fullWidth ? 'max-w-none px-4 sm:px-8' : 'max-w-4xl px-6 sm:px-12'
-      }`}
+      className="relative min-h-full w-full"
     >
-      <input
-        ref={slashFileInputRef}
-        type="file"
-        className="hidden"
-        onChange={(e) => {
-          const chosen = e.target.files?.[0];
-          e.target.value = '';
-          if (chosen) {
-            void handleSlashFileChosen(chosen);
-          } else {
-            pendingFileSlashRef.current = null;
-          }
-        }}
-      />
+      <div
+        className={`relative mx-auto flex min-h-full w-full flex-col py-8 transition-[max-width,padding] duration-150 ${
+          fullWidth ? 'max-w-none px-4 sm:px-8' : 'max-w-4xl px-6 sm:px-12'
+        }`}
+      >
+        <input
+          ref={slashFileInputRef}
+          type="file"
+          className="hidden"
+          onChange={(e) => {
+            const chosen = e.target.files?.[0];
+            e.target.value = '';
+            if (chosen) {
+              void handleSlashFileChosen(chosen);
+            } else {
+              pendingFileSlashRef.current = null;
+            }
+          }}
+        />
+        <input
+          ref={multiFileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              void handlePageLevelFileDrop(e.target.files);
+            }
+            e.target.value = '';
+          }}
+        />
 
       {pageDropActive && (
-        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-neutral-900/10 backdrop-blur-[1px]">
-          <div className="rounded-xl border-2 border-dashed border-neutral-500 bg-white px-8 py-6 text-sm font-medium text-neutral-800 shadow-lg">
-            Drop files anywhere to upload to this page
+        <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-[#2383E2]/10 backdrop-blur-[1px]">
+          <div className="n-surface n-border rounded-xl border-2 border-dashed border-[#2383E2] px-8 py-6 text-sm font-medium shadow-xl">
+            Drop files anywhere to upload to this page (supports .md, .csv, images, PDF, docs)
           </div>
         </div>
       )}
@@ -1202,17 +1234,17 @@ export function PageEditor({
               <button
                 type="button"
                 onClick={() => onSelectPage(ancestor.id)}
-                className="truncate rounded px-1 py-0.5 hover:bg-neutral-100 hover:text-neutral-900"
+                className="inline-flex items-center gap-1 truncate rounded px-1 py-0.5 hover:bg-neutral-100 hover:text-neutral-900"
               >
-                {ancestor.icon ? `${ancestor.icon} ` : ''}
-                {ancestor.title}
+                <PageIcon icon={ancestor.icon} isDatabase={ancestor.is_database} size="xs" />
+                <span className="truncate">{ancestor.title}</span>
               </button>
               <span className="text-neutral-300">/</span>
             </span>
           ))}
-          <span className="truncate font-medium text-neutral-700">
-            {page.icon ? `${page.icon} ` : ''}
-            {page.title || 'Untitled'}
+          <span className="inline-flex items-center gap-1 truncate font-medium text-neutral-700">
+            <PageIcon icon={page.icon} isDatabase={page.is_database} size="xs" />
+            <span className="truncate">{page.title || 'Untitled'}</span>
           </span>
         </div>
 
@@ -1255,13 +1287,15 @@ export function PageEditor({
           >
             {page.is_template ? 'Template ✓' : 'Save as Template'}
           </button>
-          <button
-            type="button"
-            onClick={() => void onCreateSubPage(page.id)}
-            className="rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
-          >
-            + Sub-page
-          </button>
+          {page.parent_id === null && (
+            <button
+              type="button"
+              onClick={() => void onCreateSubPage(page.id)}
+              className="rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+            >
+              + Sub-page
+            </button>
+          )}
           {confirmDeletePage ? (
             <div className="flex items-center gap-1">
               <button
@@ -1292,14 +1326,12 @@ export function PageEditor({
       </div>
 
       <div className="mb-6 flex items-center gap-3 border-b border-neutral-100 pb-4">
-        <input
-          type="text"
-          value={page.icon ?? ''}
-          onChange={(e) => schedulePageMetaSave({ icon: e.target.value || null })}
-          placeholder="📄"
-          aria-label="Page icon"
-          maxLength={8}
-          className="h-11 w-11 shrink-0 rounded-lg border border-transparent bg-neutral-50 text-center text-2xl outline-none hover:border-neutral-200 focus:border-neutral-300 focus:bg-white"
+        <PageIconPicker
+          icon={page.icon}
+          isDatabase={page.is_database}
+          onChange={(nextIcon) => schedulePageMetaSave({ icon: nextIcon })}
+          size="lg"
+          title="Select page icon or favicon"
         />
         <input
           type="text"
@@ -1405,6 +1437,15 @@ export function PageEditor({
             initialDatabase={page}
             allPages={allPages}
             onOpenPage={onSelectPage}
+            fitToWidth={fullWidth}
+            onToggleFitToWidth={(next) => {
+              setFullWidth(next);
+              try {
+                window.localStorage.setItem(`sb:fullwidth:${page.id}`, next ? '1' : '0');
+              } catch {
+                // Ignore storage errors.
+              }
+            }}
           />
         </div>
       )}
@@ -1492,6 +1533,8 @@ export function PageEditor({
                         handleTextChange(block, e.target.value, e.target.selectionStart)
                       }
                       onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                      onPaste={(e) => handleTextPaste(block, e)}
+                      onNavigateLink={handleMarkdownLinkNavigate}
                       onFocus={() => onActiveBlockChange(block.id)}
                       onBlur={() => onActiveBlockChange(null)}
                       placeholder="Type '/' for commands…"
@@ -1510,6 +1553,8 @@ export function PageEditor({
                         handleTextChange(block, e.target.value, e.target.selectionStart)
                       }
                       onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                      onPaste={(e) => handleTextPaste(block, e)}
+                      onNavigateLink={handleMarkdownLinkNavigate}
                       onFocus={() => onActiveBlockChange(block.id)}
                       onBlur={() => onActiveBlockChange(null)}
                       placeholder="Heading 1"
@@ -1528,6 +1573,8 @@ export function PageEditor({
                         handleTextChange(block, e.target.value, e.target.selectionStart)
                       }
                       onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                      onPaste={(e) => handleTextPaste(block, e)}
+                      onNavigateLink={handleMarkdownLinkNavigate}
                       onFocus={() => onActiveBlockChange(block.id)}
                       onBlur={() => onActiveBlockChange(null)}
                       placeholder="Heading 2"
@@ -1546,6 +1593,8 @@ export function PageEditor({
                         handleTextChange(block, e.target.value, e.target.selectionStart)
                       }
                       onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                      onPaste={(e) => handleTextPaste(block, e)}
+                      onNavigateLink={handleMarkdownLinkNavigate}
                       onFocus={() => onActiveBlockChange(block.id)}
                       onBlur={() => onActiveBlockChange(null)}
                       placeholder="Heading 3"
@@ -1557,6 +1606,7 @@ export function PageEditor({
                     <div className="flex items-start gap-2 py-0.5">
                       <span className="mt-1 select-none text-sm font-bold text-neutral-400">•</span>
                       <AutoResizeTextarea
+                        plainTextOnly
                         textareaRef={(el) => {
                           if (el) blockInputRefs.current.set(block.id, el);
                           else blockInputRefs.current.delete(block.id);
@@ -1566,6 +1616,8 @@ export function PageEditor({
                           handleTextChange(block, e.target.value, e.target.selectionStart)
                         }
                         onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onPaste={(e) => handleTextPaste(block, e)}
+                        onNavigateLink={handleMarkdownLinkNavigate}
                         onFocus={() => onActiveBlockChange(block.id)}
                         onBlur={() => onActiveBlockChange(null)}
                         placeholder="List item"
@@ -1580,6 +1632,7 @@ export function PageEditor({
                         {numberedIndices.get(block.id) ?? 1}.
                       </span>
                       <AutoResizeTextarea
+                        plainTextOnly
                         textareaRef={(el) => {
                           if (el) blockInputRefs.current.set(block.id, el);
                           else blockInputRefs.current.delete(block.id);
@@ -1589,6 +1642,8 @@ export function PageEditor({
                           handleTextChange(block, e.target.value, e.target.selectionStart)
                         }
                         onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onPaste={(e) => handleTextPaste(block, e)}
+                        onNavigateLink={handleMarkdownLinkNavigate}
                         onFocus={() => onActiveBlockChange(block.id)}
                         onBlur={() => onActiveBlockChange(null)}
                         placeholder="List item"
@@ -1613,6 +1668,7 @@ export function PageEditor({
                         className="mt-1.5 h-4 w-4 rounded border-neutral-300 accent-neutral-900"
                       />
                       <AutoResizeTextarea
+                        plainTextOnly
                         textareaRef={(el) => {
                           if (el) blockInputRefs.current.set(block.id, el);
                           else blockInputRefs.current.delete(block.id);
@@ -1622,6 +1678,8 @@ export function PageEditor({
                           handleTextChange(block, e.target.value, e.target.selectionStart)
                         }
                         onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onPaste={(e) => handleTextPaste(block, e)}
+                        onNavigateLink={handleMarkdownLinkNavigate}
                         onFocus={() => onActiveBlockChange(block.id)}
                         onBlur={() => onActiveBlockChange(null)}
                         placeholder="To-do"
@@ -1703,6 +1761,7 @@ export function PageEditor({
                   {block.type === 'quote' && (
                     <div className="my-1 border-l-2 border-neutral-300 pl-3">
                       <AutoResizeTextarea
+                        plainTextOnly
                         textareaRef={(el) => {
                           if (el) blockInputRefs.current.set(block.id, el);
                           else blockInputRefs.current.delete(block.id);
@@ -1712,6 +1771,8 @@ export function PageEditor({
                           handleTextChange(block, e.target.value, e.target.selectionStart)
                         }
                         onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onPaste={(e) => handleTextPaste(block, e)}
+                        onNavigateLink={handleMarkdownLinkNavigate}
                         onFocus={() => onActiveBlockChange(block.id)}
                         onBlur={() => onActiveBlockChange(null)}
                         placeholder="Quote…"
@@ -1736,6 +1797,7 @@ export function PageEditor({
                         className="w-7 shrink-0 rounded bg-transparent text-center text-base outline-none focus:bg-white"
                       />
                       <AutoResizeTextarea
+                        plainTextOnly
                         textareaRef={(el) => {
                           if (el) blockInputRefs.current.set(block.id, el);
                           else blockInputRefs.current.delete(block.id);
@@ -1745,6 +1807,8 @@ export function PageEditor({
                           handleTextChange(block, e.target.value, e.target.selectionStart)
                         }
                         onKeyDown={(e) => void handleTextKeyDown(block, e)}
+                        onPaste={(e) => handleTextPaste(block, e)}
+                        onNavigateLink={handleMarkdownLinkNavigate}
                         onFocus={() => onActiveBlockChange(block.id)}
                         onBlur={() => onActiveBlockChange(null)}
                         placeholder="Callout text…"
@@ -1777,6 +1841,7 @@ export function PageEditor({
                         />
                       </div>
                       <AutoResizeTextarea
+                        plainTextOnly
                         textareaRef={(el) => {
                           if (el) blockInputRefs.current.set(block.id, el);
                           else blockInputRefs.current.delete(block.id);
@@ -1821,7 +1886,7 @@ export function PageEditor({
                         onClick={() => childPage && onSelectPage(childPage.id)}
                         className="my-1 flex w-full items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50/70 px-3 py-2 text-left text-sm font-medium text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
                       >
-                        <span>{childPage?.icon || '📄'}</span>
+                        <PageIcon icon={childPage?.icon} isDatabase={childPage?.is_database} size="sm" />
                         <span className="truncate underline decoration-neutral-300 underline-offset-2">
                           {childPage ? childPage.title : 'Linked sub-page unavailable'}
                         </span>
@@ -1995,6 +2060,9 @@ export function PageEditor({
                               filesRef.current.filter((f) => f.id !== oldFileId)
                             );
                           }}
+                          onInsertMarkdownToPage={async (markdown) => {
+                            await insertMarkdownContent(markdown);
+                          }}
                         />
                       </div>
                     );
@@ -2081,29 +2149,47 @@ export function PageEditor({
             </p>
             <div className="space-y-1">
               {childPages.map((sub) => (
-                <button
+                <div
                   key={sub.id}
-                  type="button"
-                  onClick={() => onSelectPage(sub.id)}
-                  className="flex w-full items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50/70 px-3 py-2 text-left text-sm font-medium text-neutral-800 hover:bg-neutral-100"
+                  className="flex w-full items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50/70 px-2.5 py-1.5 text-sm font-medium text-neutral-800 hover:bg-neutral-100"
                 >
-                  <span>{sub.icon || (sub.is_database ? '⊞' : '📄')}</span>
-                  <span className="min-w-0 flex-1 truncate underline decoration-neutral-300 underline-offset-2">
-                    {sub.title || 'Untitled'}
-                  </span>
-                  {sub.is_database && (
-                    <span className="shrink-0 rounded bg-neutral-200/70 px-1.5 py-0.5 text-[10px] font-medium text-neutral-600">
-                      Database
+                  <PageIconPicker
+                    icon={sub.icon}
+                    isDatabase={sub.is_database}
+                    size="sm"
+                    title={`Select icon or favicon for ${sub.title}`}
+                    onChange={(nextIcon) => {
+                      void fetch(`/api/v1/pages/${sub.id}`, {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ icon: nextIcon }),
+                      }).then((res) => {
+                        if (res.ok) onPagesRefresh();
+                      });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onSelectPage(sub.id)}
+                    className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  >
+                    <span className="min-w-0 flex-1 truncate underline decoration-neutral-300 underline-offset-2">
+                      {sub.title || 'Untitled'}
                     </span>
-                  )}
-                </button>
+                    {sub.is_database && (
+                      <span className="shrink-0 rounded bg-neutral-200/70 px-1.5 py-0.5 text-[10px] font-medium text-neutral-600">
+                        Database
+                      </span>
+                    )}
+                  </button>
+                </div>
               ))}
             </div>
           </div>
         );
       })()}
 
-      <div className="mt-6 flex items-center gap-3 pb-16">
+      <div className="mt-6 flex flex-wrap items-center gap-2.5 pb-16">
         <button
           type="button"
           onClick={() => void handleAddBottomBlock()}
@@ -2111,7 +2197,15 @@ export function PageEditor({
         >
           + Add block
         </button>
-        <span className="text-xs text-neutral-400">Type &lsquo;/&rsquo; for commands…</span>
+        <button
+          type="button"
+          onClick={() => multiFileInputRef.current?.click()}
+          className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50 hover:text-neutral-900"
+        >
+          Upload / Drop files
+        </button>
+        <span className="text-xs text-neutral-400">Type &lsquo;/&rsquo; for commands, or drop files anywhere…</span>
+      </div>
       </div>
     </div>
   );

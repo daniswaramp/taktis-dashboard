@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getServiceClient } from './supabase';
 import {
+  DATABASE_VIEW_TYPES,
   HttpError,
   createDefaultProjectDatabaseSchema,
   validateBlockContent,
@@ -217,7 +218,14 @@ export async function createPage(
   const parentId = input.parent_id ?? null;
 
   if (parentId !== null) {
-    await requirePageExists(client, parentId, 'Parent page not found');
+    const parent = await requirePageExists(client, parentId, 'Parent page not found');
+    if (parent.parent_id !== null && !parent.is_database) {
+      throw new HttpError(
+        400,
+        'Pages support at most one sub-page level (page -> sub-page).',
+        'MAX_DEPTH_EXCEEDED'
+      );
+    }
   }
 
   const position =
@@ -399,15 +407,24 @@ export async function updatePage(
       throw new HttpError(400, 'Page cannot be its own parent', 'CYCLIC_HIERARCHY');
     }
 
-    const { data, error } = await client.from('pages').select('id, parent_id');
+    const { data, error } = await client.from('pages').select('id, parent_id, is_database, archived');
     assertNoDbError(error, 'Failed to check page hierarchy');
 
+    const rows = (data ?? []) as Array<{
+      id: string;
+      parent_id: string | null;
+      is_database?: boolean;
+      archived?: boolean;
+    }>;
     const parentMap = new Map<string, string | null>();
-    for (const row of (data ?? []) as Array<{ id: string; parent_id: string | null }>) {
+    const rowById = new Map<string, (typeof rows)[number]>();
+    for (const row of rows) {
       parentMap.set(row.id, row.parent_id ?? null);
+      rowById.set(row.id, row);
     }
 
-    if (!parentMap.has(patch.parent_id)) {
+    const targetParent = rowById.get(patch.parent_id);
+    if (!targetParent) {
       throw new HttpError(404, 'Parent page not found', 'NOT_FOUND');
     }
 
@@ -422,6 +439,25 @@ export async function updatePage(
       }
       visited.add(currentId);
       currentId = parentMap.get(currentId) ?? null;
+    }
+
+    if (targetParent.parent_id !== null && !targetParent.is_database) {
+      throw new HttpError(
+        400,
+        'Pages support at most one sub-page level (page -> sub-page).',
+        'MAX_DEPTH_EXCEEDED'
+      );
+    }
+
+    if (!existing.is_database && !targetParent.is_database) {
+      const hasChildren = rows.some((r) => r.parent_id === pageId && !r.archived);
+      if (hasChildren) {
+        throw new HttpError(
+          400,
+          'Cannot nest a page that already has sub-pages (max 1 sub-page level).',
+          'MAX_DEPTH_EXCEEDED'
+        );
+      }
     }
   }
 
@@ -1225,7 +1261,7 @@ export async function createDatabaseView(
   await requirePageExists(client, databaseId, 'Database page not found');
 
   const viewType = input.view_type ?? 'table';
-  if (!['table', 'board', 'list', 'calendar'].includes(viewType)) {
+  if (!DATABASE_VIEW_TYPES.includes(viewType)) {
     throw new HttpError(400, `Invalid view_type: ${viewType}`, 'VALIDATION_ERROR');
   }
 
@@ -1265,7 +1301,7 @@ export async function updateDatabaseView(
   const updates: Record<string, unknown> = {};
   if (patch.name !== undefined) updates.name = patch.name.trim() || 'View';
   if (patch.view_type !== undefined) {
-    if (!['table', 'board', 'list', 'calendar'].includes(patch.view_type)) {
+    if (!DATABASE_VIEW_TYPES.includes(patch.view_type)) {
       throw new HttpError(400, `Invalid view_type: ${patch.view_type}`, 'VALIDATION_ERROR');
     }
     updates.view_type = patch.view_type;

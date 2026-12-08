@@ -55,7 +55,20 @@ export interface DatabaseSchema {
   properties: PropertyDefinition[];
 }
 
-export type DatabaseViewType = 'table' | 'board' | 'list' | 'calendar';
+export const DATABASE_VIEW_TYPES = [
+  'kanban',
+  'table',
+  'board',
+  'gallery',
+  'list',
+  'chart',
+  'dashboard',
+  'timeline',
+  'feed',
+  'calendar',
+] as const;
+
+export type DatabaseViewType = (typeof DATABASE_VIEW_TYPES)[number];
 
 export interface DatabaseFilter {
   property_id: string;

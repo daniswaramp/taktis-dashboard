@@ -15,6 +15,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { renderMarkdownDocument } from '@/lib/markdown';
+import { parseCsvWithHeaders } from '@/lib/notion-import';
 import { isTextEditableFile, type FileRecord } from '@/lib/types';
 
 const MAX_DIRECT_FORMDATA_BYTES = 4 * 1024 * 1024;
@@ -29,7 +31,7 @@ export function formatFileSize(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
-type PreviewKind = 'image' | 'svg' | 'html' | 'pdf' | 'audio' | 'video' | 'none';
+type PreviewKind = 'image' | 'svg' | 'html' | 'markdown' | 'csv' | 'text' | 'pdf' | 'audio' | 'video' | 'none';
 
 function getPreviewKind(name: string, mimeType: string): PreviewKind {
   const lowerName = name.toLowerCase();
@@ -40,6 +42,15 @@ function getPreviewKind(name: string, mimeType: string): PreviewKind {
     return 'image';
   }
   if (lowerMime === 'text/html' || /\.(html?|xhtml)$/.test(lowerName)) return 'html';
+  if (lowerMime === 'text/markdown' || /\.(md|markdown|mdx)$/.test(lowerName)) return 'markdown';
+  if (lowerMime === 'text/csv' || /\.(csv|tsv)$/.test(lowerName)) return 'csv';
+  if (
+    lowerMime === 'text/plain' ||
+    lowerMime === 'application/json' ||
+    /\.(txt|json|log|yaml|yml|toml|ini|sql|ts|tsx|js|jsx|py|sh|css)$/.test(lowerName)
+  ) {
+    return 'text';
+  }
   if (lowerMime === 'application/pdf' || lowerName.endsWith('.pdf')) return 'pdf';
   if (lowerMime.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/.test(lowerName)) return 'video';
   if (lowerMime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/.test(lowerName)) return 'audio';
@@ -253,6 +264,7 @@ interface FileBlockProps {
   onFileUpdated: (file: FileRecord) => void;
   onFileDeleted: (fileId: string) => void;
   onOldFileRemoved?: (oldFileId: string) => void;
+  onInsertMarkdownToPage?: (markdown: string) => Promise<void>;
 }
 
 export function FileBlock({
@@ -264,6 +276,7 @@ export function FileBlock({
   onFileUpdated,
   onFileDeleted,
   onOldFileRemoved,
+  onInsertMarkdownToPage,
 }: FileBlockProps) {
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
@@ -275,31 +288,37 @@ export function FileBlock({
   const [renameDraft, setRenameDraft] = useState('');
   const [showPreview, setShowPreview] = useState(true);
   const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [htmlPreviewText, setHtmlPreviewText] = useState<string | null>(null);
-  const [htmlLoading, setHtmlLoading] = useState(false);
+  const [textPreview, setTextPreview] = useState<string | null>(null);
+  const [textLoading, setTextLoading] = useState(false);
 
   const previewKind: PreviewKind = fileRecord
     ? getPreviewKind(fileRecord.name, fileRecord.mime_type)
     : 'none';
 
+  const isTextPreview =
+    previewKind === 'html' ||
+    previewKind === 'markdown' ||
+    previewKind === 'csv' ||
+    previewKind === 'text';
+
   useEffect(() => {
-    if (!fileRecord || previewKind !== 'html' || (!showPreview && !lightboxOpen)) return;
+    if (!fileRecord || !isTextPreview || (!showPreview && !lightboxOpen)) return;
     let active = true;
-    setHtmlLoading(true);
+    setTextLoading(true);
     fetch(`/api/v1/files/${fileRecord.id}?include_text=true`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { text_content?: string } | null) => {
         if (active && data?.text_content !== undefined) {
-          setHtmlPreviewText(data.text_content);
+          setTextPreview(data.text_content);
         }
       })
       .finally(() => {
-        if (active) setHtmlLoading(false);
+        if (active) setTextLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [fileRecord?.id, fileRecord?.updated_at, previewKind, showPreview, lightboxOpen]);
+  }, [fileRecord?.id, fileRecord?.updated_at, isTextPreview, showPreview, lightboxOpen]);
 
   const handleUploadNew = async (file: File) => {
     setBusy(true);
@@ -487,16 +506,84 @@ export function FileBlock({
     if (previewKind === 'html') {
       return (
         <div className="n-border overflow-hidden rounded-[4px] border bg-white">
-          {htmlLoading && htmlPreviewText === null ? (
+          {textLoading && textPreview === null ? (
             <div className="py-12 text-center text-xs text-neutral-500">Loading HTML preview…</div>
           ) : (
             <iframe
               title={`Preview ${fileRecord.name}`}
               sandbox="allow-scripts"
-              srcDoc={htmlPreviewText ?? ''}
+              srcDoc={textPreview ?? ''}
               className={`w-full bg-white ${fullscreen ? 'h-[76vh]' : 'h-80'}`}
             />
           )}
+        </div>
+      );
+    }
+
+    if (previewKind === 'markdown') {
+      return (
+        <div
+          className={`n-border overflow-y-auto rounded-[4px] border bg-white/70 px-4 py-3 text-neutral-800 dark:bg-neutral-900/50 dark:text-neutral-200 ${
+            fullscreen ? 'max-h-[76vh]' : 'max-h-96'
+          }`}
+        >
+          {textLoading && textPreview === null ? (
+            <div className="py-8 text-center text-xs opacity-60">Loading Markdown…</div>
+          ) : (
+            <div>{renderMarkdownDocument(textPreview ?? '')}</div>
+          )}
+        </div>
+      );
+    }
+
+    if (previewKind === 'csv') {
+      const parsed = textPreview ? parseCsvWithHeaders(textPreview) : { headers: [], rows: [] };
+      return (
+        <div
+          className={`n-border overflow-auto rounded-[4px] border bg-white/70 dark:bg-neutral-900/50 ${
+            fullscreen ? 'max-h-[76vh]' : 'max-h-80'
+          }`}
+        >
+          {textLoading && textPreview === null ? (
+            <div className="py-8 text-center text-xs opacity-60">Loading CSV…</div>
+          ) : parsed.headers.length === 0 ? (
+            <div className="p-3 text-xs opacity-60">Empty CSV file.</div>
+          ) : (
+            <table className="min-w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="n-border border-b bg-neutral-50 dark:bg-neutral-800/50">
+                  {parsed.headers.map((h) => (
+                    <th key={h} className="n-border border-r px-2.5 py-1.5 font-semibold last:border-r-0">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {parsed.rows.slice(0, 50).map((r, rIdx) => (
+                  <tr key={rIdx} className="n-border border-b last:border-b-0">
+                    {parsed.headers.map((h) => (
+                      <td key={h} className="n-border border-r px-2.5 py-1 last:border-r-0">
+                        {r[h] ?? ''}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      );
+    }
+
+    if (previewKind === 'text') {
+      return (
+        <div
+          className={`n-border overflow-auto rounded-[4px] border bg-neutral-50/70 p-3 font-mono text-xs whitespace-pre-wrap dark:bg-neutral-900/60 ${
+            fullscreen ? 'max-h-[76vh]' : 'max-h-80'
+          }`}
+        >
+          {textLoading && textPreview === null ? 'Loading file…' : textPreview ?? ''}
         </div>
       );
     }
@@ -617,7 +704,7 @@ export function FileBlock({
               </button>
               {(previewKind === 'image' ||
                 previewKind === 'svg' ||
-                previewKind === 'html' ||
+                isTextPreview ||
                 previewKind === 'pdf') && (
                 <button
                   type="button"
@@ -627,6 +714,16 @@ export function FileBlock({
                   className="btn-press n-border n-hover rounded-[4px] border p-1.5"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {previewKind === 'markdown' && onInsertMarkdownToPage && textPreview !== null && (
+                <button
+                  type="button"
+                  onClick={() => void onInsertMarkdownToPage(textPreview)}
+                  title="Insert Markdown blocks into this page"
+                  className="btn-press n-border n-hover rounded-[4px] border px-2 py-1 text-xs font-medium"
+                >
+                  Insert into page
                 </button>
               )}
             </>
