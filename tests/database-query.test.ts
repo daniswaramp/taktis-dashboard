@@ -62,11 +62,14 @@ function createMockDb(): WorkspaceDb {
         let res = [...matched];
         if (orderBy) {
           const { col, asc } = orderBy;
+          // Ties (e.g. rows inserted within the same millisecond) fall back to
+          // insertion order so results are deterministic.
+          const order = new Map(rows.map((r, i) => [r, i]));
           res.sort((a, b) => {
             const av = a[col] as string | number;
             const bv = b[col] as string | number;
-            if (av === bv) return 0;
-            return (av > bv ? 1 : -1) * (asc ? 1 : -1);
+            const cmp = av === bv ? (order.get(a) ?? 0) - (order.get(b) ?? 0) : av > bv ? 1 : -1;
+            return cmp * (asc ? 1 : -1);
           });
         }
         if (wantSingle || wantMaybeSingle) {
