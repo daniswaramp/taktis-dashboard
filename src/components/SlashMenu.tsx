@@ -1,6 +1,26 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import {
+  Bell,
+  CheckSquare,
+  ChevronRight,
+  Code2,
+  Database,
+  FileText,
+  Heading1,
+  Heading2,
+  Heading3,
+  Kanban,
+  LayoutTemplate,
+  Lightbulb,
+  List,
+  ListOrdered,
+  Minus,
+  Paperclip,
+  Quote,
+  Type,
+} from 'lucide-react';
 import type { BlockType } from '@/lib/types';
 
 export type SlashActionKind = BlockType | 'template';
@@ -134,6 +154,15 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     keywords: ['page', 'subpage', 'child', 'nested'],
   },
   {
+    id: 'database',
+    command: '/database',
+    label: 'Project Database',
+    description: 'Table, Board & List views with properties',
+    badge: '⊞',
+    action: 'database_view',
+    keywords: ['database', 'table', 'project', 'board', 'db'],
+  },
+  {
     id: 'kanban',
     command: '/kanban',
     label: 'Kanban Board',
@@ -170,6 +199,31 @@ export const SLASH_COMMANDS: SlashCommandItem[] = [
     keywords: ['file', 'upload', 'attachment', 'pdf', 'image'],
   },
 ];
+
+function SlashIcon({ id }: { id: string }) {
+  const cls = 'h-4 w-4 n-muted';
+  switch (id) {
+    case 'text': return <Type className={cls} />;
+    case 'h1': return <Heading1 className={cls} />;
+    case 'h2': return <Heading2 className={cls} />;
+    case 'h3': return <Heading3 className={cls} />;
+    case 'todo': return <CheckSquare className={cls} />;
+    case 'bullet': return <List className={cls} />;
+    case 'numbered': return <ListOrdered className={cls} />;
+    case 'toggle': return <ChevronRight className={cls} />;
+    case 'quote': return <Quote className={cls} />;
+    case 'callout': return <Lightbulb className={cls} />;
+    case 'code': return <Code2 className={cls} />;
+    case 'divider': return <Minus className={cls} />;
+    case 'page': return <FileText className={cls} />;
+    case 'database': return <Database className={cls} />;
+    case 'kanban': return <Kanban className={cls} />;
+    case 'reminder': return <Bell className={cls} />;
+    case 'template': return <LayoutTemplate className={cls} />;
+    case 'file': return <Paperclip className={cls} />;
+    default: return <Type className={cls} />;
+  }
+}
 
 export function filterSlashCommands(query: string): SlashCommandItem[] {
   const needle = query.trim().toLowerCase();
@@ -209,9 +263,9 @@ export function SlashMenu({
     <div
       role="listbox"
       aria-label="Slash commands"
-      className="z-30 mt-1 w-72 overflow-hidden rounded-lg border border-neutral-200 bg-white shadow-lg"
+      className="anim-modal-in n-surface n-border z-30 mt-1 w-72 overflow-hidden rounded-lg border shadow-xl"
     >
-      <div className="flex items-center justify-between border-b border-neutral-100 px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider text-neutral-400">
+      <div className="n-border n-muted flex items-center justify-between border-b px-3 py-1.5 text-[11px] font-medium uppercase tracking-wider">
         <span>Insert block</span>
         <button
           type="button"
@@ -219,7 +273,7 @@ export function SlashMenu({
             e.preventDefault();
             onClose();
           }}
-          className="text-neutral-400 hover:text-neutral-700"
+          className="n-hover rounded px-1 py-0.5 text-[10px]"
         >
           Esc
         </button>
@@ -227,7 +281,7 @@ export function SlashMenu({
 
       <div className="max-h-72 overflow-y-auto py-1">
         {items.length === 0 ? (
-          <div className="px-3 py-4 text-center text-xs text-neutral-400">
+          <div className="n-muted px-3 py-4 text-center text-xs">
             No commands matching &ldquo;/{query}&rdquo;
           </div>
         ) : (
@@ -242,27 +296,22 @@ export function SlashMenu({
                 aria-selected={isSelected}
                 onMouseEnter={() => onHighlight(idx)}
                 onMouseDown={(e) => {
-                  // Prevent textarea blur before command runs.
                   e.preventDefault();
                   onSelect(item);
                 }}
                 className={`flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left transition-colors ${
-                  isSelected ? 'bg-neutral-100 text-neutral-900' : 'text-neutral-700 hover:bg-neutral-50'
+                  isSelected ? 'n-active' : 'n-hover'
                 }`}
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-neutral-200 bg-white text-xs font-medium text-neutral-700">
-                  {item.badge}
+                <span className="n-border n-surface flex h-7 w-7 shrink-0 items-center justify-center rounded border">
+                  <SlashIcon id={item.id} />
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-neutral-900">
-                      {item.label}
-                    </span>
-                    <span className="shrink-0 font-mono text-[11px] text-neutral-400">
-                      {item.command}
-                    </span>
+                    <span className="truncate text-[13px] font-medium">{item.label}</span>
+                    <span className="n-muted shrink-0 font-mono text-[11px]">{item.command}</span>
                   </div>
-                  <p className="truncate text-xs text-neutral-500">{item.description}</p>
+                  <p className="n-muted truncate text-[11.5px]">{item.description}</p>
                 </div>
               </button>
             );
@@ -270,7 +319,7 @@ export function SlashMenu({
         )}
       </div>
 
-      <div className="border-t border-neutral-100 bg-neutral-50 px-3 py-1 text-[11px] text-neutral-400">
+      <div className="n-border n-muted border-t px-3 py-1 text-[11px]">
         ↑↓ navigate · ↵ select · esc close
       </div>
     </div>

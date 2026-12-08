@@ -6,12 +6,21 @@ create table if not exists public.pages (
   title text not null default 'Untitled',
   icon text,
   is_template boolean not null default false,
+  is_database boolean not null default false,
+  database_schema jsonb not null default '{"properties":[]}'::jsonb,
+  properties jsonb not null default '{}'::jsonb,
   archived boolean not null default false,
   position double precision not null default 0,
   created_by text,
+  updated_by text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.pages add column if not exists is_database boolean not null default false;
+alter table public.pages add column if not exists database_schema jsonb not null default '{"properties":[]}'::jsonb;
+alter table public.pages add column if not exists properties jsonb not null default '{}'::jsonb;
+alter table public.pages add column if not exists updated_by text;
 
 create table if not exists public.blocks (
   id uuid primary key default gen_random_uuid(),
@@ -19,8 +28,32 @@ create table if not exists public.blocks (
   type text not null,
   position double precision not null default 0,
   content jsonb not null default '{}'::jsonb,
+  updated_by text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
+);
+
+alter table public.blocks add column if not exists updated_by text;
+
+create table if not exists public.database_views (
+  id uuid primary key default gen_random_uuid(),
+  database_id uuid not null references public.pages(id) on delete cascade,
+  name text not null default 'Default View',
+  view_type text not null default 'table' check (view_type in ('table', 'board', 'list', 'calendar')),
+  config jsonb not null default '{}'::jsonb,
+  position double precision not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.activity_log (
+  id uuid primary key default gen_random_uuid(),
+  entity_type text not null,
+  entity_id uuid not null,
+  actor text not null,
+  action text not null,
+  diff jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
 );
 
 create table if not exists public.files (
@@ -46,6 +79,43 @@ create table if not exists public.api_keys (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.oauth_clients (
+  id uuid primary key default gen_random_uuid(),
+  client_id text unique not null,
+  client_secret_hash text,
+  name text not null,
+  redirect_uris text[] not null default '{}',
+  grant_types text[] not null default '{authorization_code,refresh_token}',
+  scopes text[] not null default '{mcp}',
+  created_by text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.oauth_codes (
+  code_hash text primary key,
+  client_id text not null references public.oauth_clients(client_id) on delete cascade,
+  user_email text not null,
+  redirect_uri text not null,
+  code_challenge text,
+  code_challenge_method text,
+  scope text,
+  expires_at timestamptz not null,
+  used_at timestamptz
+);
+
+create table if not exists public.oauth_tokens (
+  id uuid primary key default gen_random_uuid(),
+  token_hash text unique not null,
+  refresh_token_hash text unique,
+  client_id text not null references public.oauth_clients(client_id) on delete cascade,
+  user_email text,
+  scope text,
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  last_used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
 create table if not exists public.allowed_emails (
   email text primary key check (email = lower(email))
 );
@@ -53,7 +123,11 @@ create table if not exists public.allowed_emails (
 create index if not exists blocks_page_pos_idx on public.blocks (page_id, position);
 create index if not exists blocks_type_idx on public.blocks (type);
 create index if not exists pages_parent_pos_idx on public.pages (parent_id, position);
+create index if not exists pages_properties_gin_idx on public.pages using gin (properties);
+create index if not exists database_views_db_pos_idx on public.database_views (database_id, position);
+create index if not exists activity_log_entity_idx on public.activity_log (entity_id, created_at desc);
 create index if not exists files_page_idx on public.files (page_id);
+create index if not exists oauth_tokens_client_idx on public.oauth_tokens (client_id);
 
 create or replace function public.set_updated_at()
 returns trigger
@@ -74,6 +148,12 @@ create trigger set_pages_updated_at
 drop trigger if exists set_blocks_updated_at on public.blocks;
 create trigger set_blocks_updated_at
   before update on public.blocks
+  for each row
+  execute function public.set_updated_at();
+
+drop trigger if exists set_database_views_updated_at on public.database_views;
+create trigger set_database_views_updated_at
+  before update on public.database_views
   for each row
   execute function public.set_updated_at();
 
@@ -99,8 +179,13 @@ $$;
 
 alter table public.pages enable row level security;
 alter table public.blocks enable row level security;
+alter table public.database_views enable row level security;
+alter table public.activity_log enable row level security;
 alter table public.files enable row level security;
 alter table public.api_keys enable row level security;
+alter table public.oauth_clients enable row level security;
+alter table public.oauth_codes enable row level security;
+alter table public.oauth_tokens enable row level security;
 alter table public.allowed_emails enable row level security;
 
 drop policy if exists "pages_select_allowed" on public.pages;
@@ -113,6 +198,20 @@ create policy "pages_select_allowed"
 drop policy if exists "blocks_select_allowed" on public.blocks;
 create policy "blocks_select_allowed"
   on public.blocks
+  for select
+  to authenticated
+  using (public.is_allowed_user());
+
+drop policy if exists "database_views_select_allowed" on public.database_views;
+create policy "database_views_select_allowed"
+  on public.database_views
+  for select
+  to authenticated
+  using (public.is_allowed_user());
+
+drop policy if exists "activity_log_select_allowed" on public.activity_log;
+create policy "activity_log_select_allowed"
+  on public.activity_log
   for select
   to authenticated
   using (public.is_allowed_user());
@@ -139,6 +238,13 @@ begin
       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'blocks'
     ) then
       alter publication supabase_realtime add table public.blocks;
+    end if;
+
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'database_views'
+    ) then
+      alter publication supabase_realtime add table public.database_views;
     end if;
 
     if not exists (

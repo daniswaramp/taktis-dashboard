@@ -1,6 +1,20 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import {
+  Download,
+  Eye,
+  EyeOff,
+  FileCode2,
+  FileText,
+  Image as ImageIcon,
+  Maximize2,
+  Paperclip,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { isTextEditableFile, type FileRecord } from '@/lib/types';
 
 const MAX_DIRECT_FORMDATA_BYTES = 4 * 1024 * 1024;
@@ -13,6 +27,23 @@ export function formatFileSize(bytes: number): string {
   const mb = kb / 1024;
   if (mb < 1024) return `${mb.toFixed(1)} MB`;
   return `${(mb / 1024).toFixed(2)} GB`;
+}
+
+type PreviewKind = 'image' | 'svg' | 'html' | 'pdf' | 'audio' | 'video' | 'none';
+
+function getPreviewKind(name: string, mimeType: string): PreviewKind {
+  const lowerName = name.toLowerCase();
+  const lowerMime = (mimeType || '').toLowerCase();
+
+  if (lowerMime === 'image/svg+xml' || lowerName.endsWith('.svg')) return 'svg';
+  if (lowerMime.startsWith('image/') || /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/.test(lowerName)) {
+    return 'image';
+  }
+  if (lowerMime === 'text/html' || /\.(html?|xhtml)$/.test(lowerName)) return 'html';
+  if (lowerMime === 'application/pdf' || lowerName.endsWith('.pdf')) return 'pdf';
+  if (lowerMime.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/.test(lowerName)) return 'video';
+  if (lowerMime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/.test(lowerName)) return 'audio';
+  return 'none';
 }
 
 async function readErrorMessage(res: Response, fallback: string): Promise<string> {
@@ -153,22 +184,22 @@ export function TextFileEditorModal({ file, onClose, onSaved }: TextFileEditorMo
       role="dialog"
       aria-modal="true"
       aria-label={`Edit ${file.name}`}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
     >
-      <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-neutral-200 bg-white shadow-xl">
-        <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-3">
+      <div className="anim-modal-in n-surface n-border flex max-h-[85vh] w-full max-w-2xl flex-col rounded-[8px] border shadow-2xl">
+        <div className="n-border flex items-center justify-between border-b px-4 py-3">
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold text-neutral-900">{file.name}</h3>
-            <p className="text-xs text-neutral-500">
+            <h3 className="truncate text-sm font-semibold">{file.name}</h3>
+            <p className="n-muted text-xs">
               {file.mime_type} · {formatFileSize(file.size_bytes)}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded px-2 py-1 text-sm text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800"
+            className="btn-press n-muted n-hover rounded-[4px] p-1"
           >
-            ×
+            <X className="h-4 w-4" />
           </button>
         </div>
 
@@ -179,23 +210,23 @@ export function TextFileEditorModal({ file, onClose, onSaved }: TextFileEditorMo
             </div>
           )}
           {loading ? (
-            <div className="py-16 text-center text-xs text-neutral-400">Loading file contents…</div>
+            <div className="n-muted py-16 text-center text-xs">Loading file contents…</div>
           ) : (
             <textarea
               value={textContent}
               onChange={(e) => setTextContent(e.target.value)}
               rows={16}
               spellCheck={false}
-              className="h-96 w-full resize-y rounded-lg border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-900 outline-none focus:border-neutral-400 focus:bg-white"
+              className="n-border h-96 w-full resize-y rounded-[4px] border bg-transparent p-3 font-mono text-xs outline-none focus:border-[#2383E2]"
             />
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-neutral-200 px-4 py-3">
+        <div className="n-border flex items-center justify-end gap-2 border-t px-4 py-3">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-neutral-200 bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50"
+            className="btn-press n-border n-hover rounded-[4px] border px-3 py-1.5 text-xs font-medium"
           >
             Cancel
           </button>
@@ -203,7 +234,7 @@ export function TextFileEditorModal({ file, onClose, onSaved }: TextFileEditorMo
             type="button"
             disabled={loading || saving}
             onClick={handleSave}
-            className="rounded-md bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+            className="btn-press rounded-[4px] bg-[#2383E2] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
           >
             {saving ? 'Saving…' : 'Save changes'}
           </button>
@@ -242,6 +273,33 @@ export function FileBlock({
   const [editingText, setEditingText] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState('');
+  const [showPreview, setShowPreview] = useState(true);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [htmlPreviewText, setHtmlPreviewText] = useState<string | null>(null);
+  const [htmlLoading, setHtmlLoading] = useState(false);
+
+  const previewKind: PreviewKind = fileRecord
+    ? getPreviewKind(fileRecord.name, fileRecord.mime_type)
+    : 'none';
+
+  useEffect(() => {
+    if (!fileRecord || previewKind !== 'html' || (!showPreview && !lightboxOpen)) return;
+    let active = true;
+    setHtmlLoading(true);
+    fetch(`/api/v1/files/${fileRecord.id}?include_text=true`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { text_content?: string } | null) => {
+        if (active && data?.text_content !== undefined) {
+          setHtmlPreviewText(data.text_content);
+        }
+      })
+      .finally(() => {
+        if (active) setHtmlLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fileRecord?.id, fileRecord?.updated_at, previewKind, showPreview, lightboxOpen]);
 
   const handleUploadNew = async (file: File) => {
     setBusy(true);
@@ -358,8 +416,8 @@ export function FileBlock({
             void handleUploadNew(dropped);
           }
         }}
-        className={`rounded-lg border border-dashed p-4 text-center transition-colors ${
-          dragOver ? 'border-neutral-500 bg-neutral-100' : 'border-neutral-300 bg-neutral-50'
+        className={`n-border rounded-[6px] border border-dashed p-4 text-center transition-colors ${
+          dragOver ? 'border-[#2383E2] bg-[#2383E2]/5' : ''
         }`}
       >
         <input
@@ -374,18 +432,18 @@ export function FileBlock({
             }
           }}
         />
-        <p className="text-xs text-neutral-600">
+        <p className="n-muted text-xs">
           {busy
             ? 'Uploading file…'
             : fileId
               ? 'Linked file unavailable. Upload a file to attach:'
-              : 'Drop a file here or choose a file to upload'}
+              : 'Drop a file here (images, SVG, HTML, PDF, docs) or choose a file'}
         </p>
         <button
           type="button"
           disabled={busy}
           onClick={() => uploadInputRef.current?.click()}
-          className="mt-2 rounded-md border border-neutral-200 bg-white px-3 py-1 text-xs font-medium text-neutral-800 hover:bg-neutral-100 disabled:opacity-50"
+          className="btn-press n-border n-hover mt-2 rounded-[4px] border px-3 py-1 text-xs font-medium disabled:opacity-50"
         >
           {busy ? 'Uploading…' : 'Choose file'}
         </button>
@@ -395,9 +453,87 @@ export function FileBlock({
   }
 
   const editable = isTextEditableFile(fileRecord.name, fileRecord.mime_type);
+  const inlineUrl = `/api/v1/files/${fileRecord.id}/download?inline=1&v=${encodeURIComponent(
+    fileRecord.updated_at || ''
+  )}`;
+
+  const renderPreviewBody = (fullscreen = false) => {
+    if (previewKind === 'image' || previewKind === 'svg') {
+      return (
+        <div
+          className={`flex items-center justify-center overflow-hidden rounded-[4px] border n-border ${
+            fullscreen ? 'max-h-[78vh] p-4' : 'max-h-96 p-2'
+          }`}
+          style={{
+            backgroundImage:
+              previewKind === 'svg' || fileRecord.name.toLowerCase().endsWith('.png')
+                ? 'radial-gradient(rgba(120,119,116,0.18) 1px, transparent 1px)'
+                : undefined,
+            backgroundSize: '12px 12px',
+          }}
+        >
+          <img
+            src={inlineUrl}
+            alt={fileRecord.name}
+            onClick={() => !fullscreen && setLightboxOpen(true)}
+            className={`rounded-[3px] object-contain ${
+              fullscreen ? 'max-h-[74vh] w-auto' : 'max-h-80 w-auto cursor-zoom-in'
+            }`}
+          />
+        </div>
+      );
+    }
+
+    if (previewKind === 'html') {
+      return (
+        <div className="n-border overflow-hidden rounded-[4px] border bg-white">
+          {htmlLoading && htmlPreviewText === null ? (
+            <div className="py-12 text-center text-xs text-neutral-500">Loading HTML preview…</div>
+          ) : (
+            <iframe
+              title={`Preview ${fileRecord.name}`}
+              sandbox="allow-scripts"
+              srcDoc={htmlPreviewText ?? ''}
+              className={`w-full bg-white ${fullscreen ? 'h-[76vh]' : 'h-80'}`}
+            />
+          )}
+        </div>
+      );
+    }
+
+    if (previewKind === 'pdf') {
+      return (
+        <iframe
+          title={`PDF ${fileRecord.name}`}
+          src={inlineUrl}
+          className={`n-border w-full rounded-[4px] border bg-white ${
+            fullscreen ? 'h-[78vh]' : 'h-96'
+          }`}
+        />
+      );
+    }
+
+    if (previewKind === 'video') {
+      return (
+        <video
+          src={inlineUrl}
+          controls
+          className={`n-border w-full rounded-[4px] border bg-black ${
+            fullscreen ? 'max-h-[78vh]' : 'max-h-80'
+          }`}
+        />
+      );
+    }
+
+    if (previewKind === 'audio') {
+      return <audio src={inlineUrl} controls className="w-full" />;
+    }
+
+    return null;
+  };
 
   return (
-    <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-3">
+    <div className="n-border n-card-surface rounded-[6px] border p-3">
       <input
         ref={replaceInputRef}
         type="file"
@@ -413,8 +549,16 @@ export function FileBlock({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-neutral-200 bg-white text-sm">
-            📎
+          <span className="n-border flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border">
+            {previewKind === 'image' || previewKind === 'svg' ? (
+              <ImageIcon className="n-muted h-4 w-4" />
+            ) : previewKind === 'html' ? (
+              <FileCode2 className="n-muted h-4 w-4" />
+            ) : previewKind === 'pdf' ? (
+              <FileText className="n-muted h-4 w-4" />
+            ) : (
+              <Paperclip className="n-muted h-4 w-4" />
+            )}
           </span>
           <div className="min-w-0 flex-1">
             {renaming ? (
@@ -432,49 +576,79 @@ export function FileBlock({
                     }
                   }}
                   autoFocus
-                  className="min-w-0 flex-1 rounded border border-neutral-300 bg-white px-2 py-0.5 text-xs text-neutral-900 outline-none"
+                  className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-2 py-0.5 text-xs outline-none focus:border-[#2383E2]"
                 />
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleRenameSubmit()}
-                  className="rounded bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-white"
+                  className="btn-press rounded-[4px] bg-[#2383E2] px-2 py-0.5 text-[11px] font-medium text-white"
                 >
                   Save
                 </button>
                 <button
                   type="button"
                   onClick={() => setRenaming(false)}
-                  className="rounded border border-neutral-200 bg-white px-2 py-0.5 text-[11px] text-neutral-600"
+                  className="btn-press n-border n-hover rounded-[4px] border px-2 py-0.5 text-[11px]"
                 >
                   Cancel
                 </button>
               </div>
             ) : (
-              <p className="truncate text-sm font-medium text-neutral-900">{fileRecord.name}</p>
+              <p className="truncate text-[13.5px] font-medium">{fileRecord.name}</p>
             )}
-            <p className="truncate text-xs text-neutral-500">
+            <p className="n-muted truncate text-[11.5px]">
               {formatFileSize(fileRecord.size_bytes)} · {fileRecord.mime_type}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
+          {previewKind !== 'none' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowPreview((p) => !p)}
+                title={showPreview ? 'Hide preview' : 'Show preview'}
+                className="btn-press n-border n-hover inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-xs font-medium"
+              >
+                {showPreview ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                <span>{showPreview ? 'Hide' : 'Preview'}</span>
+              </button>
+              {(previewKind === 'image' ||
+                previewKind === 'svg' ||
+                previewKind === 'html' ||
+                previewKind === 'pdf') && (
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  title="Expand preview"
+                  aria-label="Expand preview"
+                  className="btn-press n-border n-hover rounded-[4px] border p-1.5"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </>
+          )}
           <a
             href={`/api/v1/files/${fileRecord.id}/download`}
             download={fileRecord.name}
-            className="rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+            title="Download"
+            className="btn-press n-border n-hover inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-xs font-medium"
           >
-            Download
+            <Download className="h-3.5 w-3.5" />
+            <span>Download</span>
           </a>
           {editable && (
             <button
               type="button"
               disabled={busy}
               onClick={() => setEditingText(true)}
-              className="rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+              className="btn-press n-border n-hover inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-xs font-medium disabled:opacity-50"
             >
-              Edit
+              <Pencil className="h-3 w-3" />
+              <span>Edit</span>
             </button>
           )}
           <button
@@ -484,7 +658,7 @@ export function FileBlock({
               setRenameDraft(fileRecord.name);
               setRenaming(true);
             }}
-            className="rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+            className="btn-press n-border n-hover rounded-[4px] border px-2 py-1 text-xs font-medium disabled:opacity-50"
           >
             Rename
           </button>
@@ -492,20 +666,28 @@ export function FileBlock({
             type="button"
             disabled={busy}
             onClick={() => replaceInputRef.current?.click()}
-            className="rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+            title="Replace file"
+            className="btn-press n-border n-hover inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-xs font-medium disabled:opacity-50"
           >
-            {busy ? 'Working…' : 'Replace'}
+            <RefreshCw className="h-3 w-3" />
+            <span>{busy ? 'Working…' : 'Replace'}</span>
           </button>
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleDelete()}
-            className="rounded border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+            title="Delete file"
+            aria-label="Delete file"
+            className="btn-press rounded-[4px] border border-red-200 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
           >
-            Delete
+            <Trash2 className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
+
+      {previewKind !== 'none' && showPreview && (
+        <div className="anim-view mt-3">{renderPreviewBody(false)}</div>
+      )}
 
       {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
 
@@ -515,6 +697,38 @@ export function FileBlock({
           onClose={() => setEditingText(false)}
           onSaved={(updated) => onFileUpdated(updated)}
         />
+      )}
+
+      {lightboxOpen && previewKind !== 'none' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${fileRecord.name}`}
+          onClick={() => setLightboxOpen(false)}
+          className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="anim-modal-in n-surface n-border flex w-full max-w-5xl flex-col overflow-hidden rounded-[8px] border shadow-2xl"
+          >
+            <div className="n-border flex items-center justify-between border-b px-4 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold">{fileRecord.name}</p>
+                <p className="n-muted text-[11px]">
+                  {fileRecord.mime_type} · {formatFileSize(fileRecord.size_bytes)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(false)}
+                className="btn-press n-muted n-hover rounded-[4px] p-1"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-4">{renderPreviewBody(true)}</div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -2,16 +2,46 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import {
+  Bell,
+  Check,
+  ChevronRight,
+  Clock,
+  Copy,
+  Database,
+  Download,
+  FileText,
+  FolderOpen,
+  KeyRound,
+  LayoutTemplate,
+  Lock,
+  LogOut,
+  Menu,
+  Moon,
+  PanelLeft,
+  Plus,
+  Search,
+  Settings,
+  SquarePen,
+  Sun,
+  Terminal,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { getBrowserClient } from '@/lib/supabase-browser';
 import {
   isTextEditableFile,
+  type ActivityLogEntry,
   type ApiKeyRecord,
+  type OAuthClientRecord,
   type Block,
   type FileRecord,
   type Page,
   type ReminderContent,
 } from '@/lib/types';
 import { formatFileSize, TextFileEditorModal, uploadFileViaSignedUrl } from './FileBlock';
+import { NotionImportModal } from './NotionImportModal';
 import { PageEditor } from './PageEditor';
 
 interface ReminderItem {
@@ -79,24 +109,18 @@ export function UnauthorizedScreen({ email }: { email?: string | null }) {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
-      <div className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-8 shadow-sm">
-        <img
-          src="/taktis-logo.svg"
-          alt="Taktis"
-          className="h-7 w-auto"
-        />
-        <h1 className="mt-2 text-xl font-semibold text-neutral-900">
-          Access denied
-        </h1>
-        <p className="mt-2 text-sm text-neutral-600">
+    <main className="n-surface flex min-h-screen items-center justify-center p-6">
+      <div className="n-border n-surface w-full max-w-md rounded-xl border p-8 shadow-sm">
+        <img src="/taktis-logo.svg" alt="Taktis" className="h-7 w-auto" />
+        <h1 className="mt-3 text-xl font-semibold">Access denied</h1>
+        <p className="n-muted mt-2 text-sm">
           Access denied: email{email ? ` (${email})` : ''} is not in the workspace allowlist.
         </p>
         <button
           type="button"
           disabled={signingOut}
           onClick={() => void handleSignOut()}
-          className="mt-6 w-full rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+          className="btn-press mt-6 w-full rounded-lg bg-[#2383E2] px-4 py-2 text-sm font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
         >
           {signingOut ? 'Signing out…' : 'Sign out'}
         </button>
@@ -118,26 +142,40 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
 
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [darkMode, setDarkMode] = useState(false);
 
+  const [cmdOpen, setCmdOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResults | null>(null);
   const [searching, setSearching] = useState(false);
 
-  const [activeDrawer, setActiveDrawer] = useState<'none' | 'reminders' | 'files'>('none');
+  const [activeDrawer, setActiveDrawer] = useState<'none' | 'reminders' | 'files' | 'activity'>('none');
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [showCompletedReminders, setShowCompletedReminders] = useState(false);
   const [allFiles, setAllFiles] = useState<FileRecord[]>([]);
+  const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
   const [editingDrawerFile, setEditingDrawerFile] = useState<FileRecord | null>(null);
   const [uploadingDrawerFile, setUploadingDrawerFile] = useState(false);
 
   const [keysModalOpen, setKeysModalOpen] = useState(false);
-  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'keys' | 'oauth' | 'snippets' | 'password'>('keys');
+  const [notionImportOpen, setNotionImportOpen] = useState(false);
+
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [passwordSuccess, setPasswordSuccess] = useState(false);
+
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
+  const [oauthClients, setOauthClients] = useState<OAuthClientRecord[]>([]);
+  const [newOAuthName, setNewOAuthName] = useState('');
+  const [newOAuthRedirects, setNewOAuthRedirects] = useState('');
+  const [createdOAuthCreds, setCreatedOAuthCreds] = useState<{
+    client_id: string;
+    client_secret: string | null;
+  } | null>(null);
   const [newKeyName, setNewKeyName] = useState('');
   const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
@@ -153,12 +191,55 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const dirtyPageMetaRef = useRef(false);
 
   const drawerFileInputRef = useRef<HTMLInputElement | null>(null);
+  const cmdInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
       setOrigin(window.location.origin);
+      try {
+        const savedTheme = window.localStorage.getItem('taktis-theme');
+        if (savedTheme === 'dark') {
+          setDarkMode(true);
+        }
+      } catch {
+        // Ignore storage restrictions.
+      }
     }
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.classList.toggle('dark', darkMode);
+    document.body.classList.toggle('dark', darkMode);
+    try {
+      window.localStorage.setItem('taktis-theme', darkMode ? 'dark' : 'light');
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCmdOpen((prev) => !prev);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        setSidebarCollapsed((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setCmdOpen(false);
+        setKeysModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (cmdOpen) {
+      setTimeout(() => cmdInputRef.current?.focus(), 20);
+    }
+  }, [cmdOpen]);
 
   const pageTree = useMemo(() => buildPageTree(pages), [pages]);
   const templates = useMemo(
@@ -196,19 +277,29 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     return data.pages;
   }, [router]);
 
-  const loadReminders = useCallback(async (includeCompleted = showCompletedReminders) => {
-    const query = includeCompleted ? '' : '?completed=false';
-    const res = await fetch(`/api/v1/reminders${query}`);
-    if (!res.ok) return;
-    const data = (await res.json()) as { reminders: ReminderItem[] };
-    setReminders(data.reminders);
-  }, [showCompletedReminders]);
+  const loadReminders = useCallback(
+    async (includeCompleted = showCompletedReminders) => {
+      const query = includeCompleted ? '' : '?completed=false';
+      const res = await fetch(`/api/v1/reminders${query}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { reminders: ReminderItem[] };
+      setReminders(data.reminders);
+    },
+    [showCompletedReminders]
+  );
 
   const loadAllFiles = useCallback(async () => {
     const res = await fetch('/api/v1/files');
     if (!res.ok) return;
     const data = (await res.json()) as { files: FileRecord[] };
     setAllFiles(data.files);
+  }, []);
+
+  const loadActivity = useCallback(async () => {
+    const res = await fetch('/api/v1/activity?limit=30');
+    if (!res.ok) return;
+    const data = (await res.json()) as { activity: ActivityLogEntry[] };
+    setActivityLog(data.activity ?? []);
   }, []);
 
   const loadPageDetail = useCallback(async (pageId: string, silent = false) => {
@@ -272,6 +363,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       setActivePageId(pageId);
       setMobileSidebarOpen(false);
       setSearchResults(null);
+      setCmdOpen(false);
       dirtyBlockIdsRef.current.clear();
       activeEditingBlockIdRef.current = null;
       dirtyPageMetaRef.current = false;
@@ -280,7 +372,6 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     [loadPageDetail]
   );
 
-  // Initial workspace load.
   useEffect(() => {
     let active = true;
     (async () => {
@@ -312,7 +403,6 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     };
   }, [loadPages, loadReminders, loadAllFiles, loadPageDetail]);
 
-  // Expand ancestor nodes whenever active page changes.
   useEffect(() => {
     if (!activePageId || pages.length === 0) return;
     const byId = new Map(pages.map((p) => [p.id, p]));
@@ -333,7 +423,6 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     }
   }, [activePageId, pages]);
 
-  // Debounced workspace search.
   useEffect(() => {
     const q = searchQuery.trim();
     if (!q) {
@@ -352,12 +441,11 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       } finally {
         setSearching(false);
       }
-    }, 250);
+    }, 200);
 
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Supabase Realtime sync without non-PK column filters on DELETE.
   useEffect(() => {
     let supabase;
     try {
@@ -439,13 +527,15 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         const currentId = activePageIdRef.current;
         if (!currentId) return;
         if (payload.eventType === 'DELETE') {
-          // Under default REPLICA IDENTITY, DELETE only sends old.id (not page_id).
           scheduleActivePageReload();
           return;
         }
         if (!newRow?.page_id || newRow.page_id === currentId) {
           scheduleActivePageReload();
         }
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'database_views' }, () => {
+        scheduleActivePageReload();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'files' }, () => {
         scheduleFilesReload();
@@ -549,7 +639,6 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       completed: !item.content.completed,
     };
 
-    // Optimistic update in drawer and active page if currently open.
     setReminders((prev) =>
       showCompletedReminders
         ? prev.map((r) => (r.block_id === item.block_id ? { ...r, content: nextContent } : r))
@@ -604,21 +693,71 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     }
   };
 
-  const openApiKeysModal = async () => {
+  const openApiKeysModal = async (tab: 'keys' | 'oauth' | 'snippets' | 'password' = 'keys') => {
+    setSettingsTab(tab);
     setKeysModalOpen(true);
     setCreatedRawKey(null);
+    setCreatedOAuthCreds(null);
+    setPasswordError(null);
+    setPasswordSuccess(false);
     setKeysLoading(true);
     try {
-      const res = await fetch('/api/v1/keys');
-      if (!res.ok) {
+      const [keysRes, oauthRes] = await Promise.all([
+        fetch('/api/v1/keys'),
+        fetch('/api/v1/oauth/clients'),
+      ]);
+      if (!keysRes.ok) {
         throw new Error('Failed to load API keys');
       }
-      const data = (await res.json()) as { keys: ApiKeyRecord[] };
+      const data = (await keysRes.json()) as { keys: ApiKeyRecord[] };
       setApiKeys(data.keys);
+      if (oauthRes.ok) {
+        const oData = (await oauthRes.json()) as { clients: OAuthClientRecord[] };
+        setOauthClients(oData.clients ?? []);
+      }
     } catch (err) {
       setShellError(err instanceof Error ? err.message : 'Failed to load API keys');
     } finally {
       setKeysLoading(false);
+    }
+  };
+
+  const handleCreateOAuthClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newOAuthName.trim()) return;
+    setKeysLoading(true);
+    try {
+      const redirectUris = newOAuthRedirects
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await fetch('/api/v1/oauth/clients', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newOAuthName.trim(), redirect_uris: redirectUris }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          client: OAuthClientRecord;
+          client_secret: string | null;
+        };
+        setOauthClients((prev) => [data.client, ...prev]);
+        setCreatedOAuthCreds({
+          client_id: data.client.client_id,
+          client_secret: data.client_secret,
+        });
+        setNewOAuthName('');
+        setNewOAuthRedirects('');
+      }
+    } finally {
+      setKeysLoading(false);
+    }
+  };
+
+  const handleRevokeOAuthClient = async (id: string) => {
+    const res = await fetch(`/api/v1/oauth/clients/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      setOauthClients((prev) => prev.filter((c) => c.id !== id));
     }
   };
 
@@ -679,10 +818,8 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       <div key={node.page.id}>
         <div
           style={{ paddingLeft: `${depth * 14 + 6}px` }}
-          className={`group flex items-center gap-1 rounded-md pr-1.5 py-1 text-sm transition-colors ${
-            isActive
-              ? 'bg-neutral-200/80 font-medium text-neutral-900'
-              : 'text-neutral-700 hover:bg-neutral-200/50'
+          className={`group flex items-center gap-1 rounded-[4px] py-[4px] pr-1.5 text-[13.5px] ${
+            isActive ? 'n-active' : 'n-hover'
           }`}
         >
           {hasChildren ? (
@@ -697,12 +834,17 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                 })
               }
               aria-label={isExpanded ? 'Collapse page' : 'Expand page'}
-              className="flex h-5 w-4 shrink-0 items-center justify-center rounded text-[10px] text-neutral-400 hover:bg-neutral-300/50 hover:text-neutral-700"
+              aria-expanded={isExpanded}
+              className="btn-press n-muted n-hover flex h-5 w-5 shrink-0 items-center justify-center rounded-[3px]"
             >
-              {isExpanded ? '▾' : '▸'}
+              <ChevronRight
+                className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                  isExpanded ? 'rotate-90' : ''
+                }`}
+              />
             </button>
           ) : (
-            <span className="inline-block w-4 shrink-0" />
+            <span className="inline-block w-5 shrink-0" />
           )}
 
           <button
@@ -710,7 +852,13 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             onClick={() => selectPage(node.page.id)}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
           >
-            <span className="shrink-0 text-xs">{node.page.icon || '📄'}</span>
+            {node.page.icon ? (
+              <span className="shrink-0 text-xs">{node.page.icon}</span>
+            ) : node.page.is_database ? (
+              <Database className="n-muted h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <FileText className="n-muted h-3.5 w-3.5 shrink-0" />
+            )}
             <span className="truncate">{node.page.title || 'Untitled'}</span>
           </button>
 
@@ -719,14 +867,18 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             onClick={() => void handleCreatePage({ parentId: node.page.id })}
             title="Add sub-page"
             aria-label={`Add sub-page under ${node.page.title}`}
-            className="shrink-0 rounded px-1 text-xs text-neutral-400 opacity-0 hover:bg-neutral-300/60 hover:text-neutral-800 group-hover:opacity-100 focus:opacity-100"
+            className="btn-press n-muted n-hover shrink-0 rounded-[3px] p-0.5 opacity-0 transition-opacity duration-120 group-hover:opacity-100 focus:opacity-100"
           >
-            +
+            <Plus className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        {hasChildren && isExpanded && (
-          <div>{node.children.map((child) => renderPageNode(child, depth + 1))}</div>
+        {hasChildren && (
+          <div className={`tree-accordion ${isExpanded ? 'is-open' : ''}`}>
+            <div className="tree-accordion-inner">
+              {node.children.map((child) => renderPageNode(child, depth + 1))}
+            </div>
+          </div>
         )}
       </div>
     );
@@ -751,283 +903,179 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const restSnippet = `curl -H "Authorization: Bearer ${createdRawKey ?? 'sb_YOUR_API_KEY'}" ${origin}/api/v1/openapi.json`;
 
   return (
-    <div className="flex h-screen overflow-hidden bg-white text-neutral-900">
-      {/* Mobile backdrop */}
+    <div className="n-surface flex h-screen overflow-hidden">
       {mobileSidebarOpen && (
         <div
           onClick={() => setMobileSidebarOpen(false)}
-          className="fixed inset-0 z-30 bg-black/25 md:hidden"
+          className="anim-backdrop-in fixed inset-0 z-30 bg-black/30 md:hidden"
         />
       )}
 
-      {/* Left Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 shrink-0 flex-col border-r border-neutral-200 bg-neutral-50 transition-transform md:static md:translate-x-0 ${
+        className={`n-sidebar fixed inset-y-0 left-0 z-40 flex w-[240px] shrink-0 flex-col border-r md:static ${
           mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        } ${sidebarCollapsed ? 'md:-ml-[240px]' : 'md:translate-x-0'}`}
       >
-        {/* Workspace header */}
-        <div className="border-b border-neutral-200 px-3.5 py-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <img
-                src="/taktis-logo.svg"
-                alt="Taktis"
-                className="h-6 w-auto"
-              />
-              <p className="mt-1 truncate text-[11px] text-neutral-500">{userEmail}</p>
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => void openApiKeysModal()}
-                className="rounded border border-neutral-200 bg-white px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100"
-              >
-                API Keys
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNewPassword('');
-                  setConfirmPassword('');
-                  setPasswordError(null);
-                  setPasswordSuccess(false);
-                  setPasswordModalOpen(true);
-                }}
-                className="rounded border border-neutral-200 bg-white px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100"
-              >
-                Password
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSignOut()}
-                className="rounded border border-neutral-200 bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 hover:bg-neutral-100"
-              >
-                Sign out
-              </button>
-            </div>
-          </div>
-
-          {/* Search */}
-          <div className="relative mt-2.5">
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search pages, blocks, files…"
-              aria-label="Search workspace"
-              className="w-full rounded-md border border-neutral-200 bg-white px-2.5 py-1.5 text-xs text-neutral-900 outline-none placeholder:text-neutral-400 focus:border-neutral-400"
-            />
-            {searchQuery.trim() !== '' && (
-              <div className="absolute left-0 right-0 top-full z-30 mt-1 max-h-80 overflow-y-auto rounded-lg border border-neutral-200 bg-white p-2 shadow-lg">
-                {searching ? (
-                  <p className="py-3 text-center text-xs text-neutral-400">Searching…</p>
-                ) : searchResults &&
-                  searchResults.pages.length === 0 &&
-                  searchResults.blocks.length === 0 &&
-                  searchResults.files.length === 0 ? (
-                  <p className="py-3 text-center text-xs text-neutral-400">No matches found</p>
-                ) : (
-                  <div className="space-y-2 text-xs">
-                    {searchResults && searchResults.pages.length > 0 && (
-                      <div>
-                        <p className="px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                          Pages
-                        </p>
-                        {searchResults.pages.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => {
-                              selectPage(p.id);
-                              setSearchQuery('');
-                            }}
-                            className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-neutral-800 hover:bg-neutral-100"
-                          >
-                            <span>{p.icon || '📄'}</span>
-                            <span className="truncate font-medium">{p.title}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {searchResults && searchResults.blocks.length > 0 && (
-                      <div>
-                        <p className="px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                          Blocks
-                        </p>
-                        {searchResults.blocks.slice(0, 8).map((b) => {
-                          const parentPage = pageTitleMap.get(b.page_id);
-                          return (
-                            <button
-                              key={b.id}
-                              type="button"
-                              onClick={() => {
-                                selectPage(b.page_id);
-                                setSearchQuery('');
-                              }}
-                              className="w-full rounded px-1.5 py-1 text-left hover:bg-neutral-100"
-                            >
-                              <p className="truncate text-neutral-800">{extractBlockSnippet(b)}</p>
-                              <p className="truncate text-[10px] text-neutral-400">
-                                in {parentPage?.title ?? 'Page'}
-                              </p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {searchResults && searchResults.files.length > 0 && (
-                      <div>
-                        <p className="px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-neutral-400">
-                          Files
-                        </p>
-                        {searchResults.files.map((f) => (
-                          <div
-                            key={f.id}
-                            className="flex items-center justify-between gap-1 rounded px-1.5 py-1 hover:bg-neutral-100"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (f.page_id) {
-                                  selectPage(f.page_id);
-                                  setSearchQuery('');
-                                } else {
-                                  setActiveDrawer('files');
-                                  setSearchQuery('');
-                                }
-                              }}
-                              className="min-w-0 flex-1 truncate text-left text-neutral-800"
-                            >
-                              📎 {f.name}
-                            </button>
-                            <a
-                              href={`/api/v1/files/${f.id}/download`}
-                              download={f.name}
-                              className="shrink-0 text-[10px] text-neutral-500 hover:underline"
-                            >
-                              Get
-                            </a>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Drawer toggles */}
-          <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+        <div className="flex items-center justify-between px-3 py-2.5">
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            className="btn-press n-hover flex min-w-0 items-center gap-2 rounded-[4px] px-1.5 py-1 text-left text-[13.5px] font-medium"
+          >
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] bg-[#37352F] text-[11px] font-semibold text-white">
+              T
+            </span>
+            <span className="truncate">Taktis</span>
+          </button>
+          <div className="flex items-center gap-0.5">
             <button
               type="button"
-              onClick={() => {
-                const next = activeDrawer === 'reminders' ? 'none' : 'reminders';
-                setActiveDrawer(next);
-                if (next === 'reminders') void loadReminders();
-              }}
-              className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                activeDrawer === 'reminders'
-                  ? 'border-neutral-900 bg-neutral-900 text-white'
-                  : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100'
-              }`}
+              onClick={() => void handleCreatePage()}
+              title="New page"
+              aria-label="New page"
+              className="btn-press n-muted n-hover rounded-[4px] p-1.5"
             >
-              <span>Reminders</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                  activeDrawer === 'reminders'
-                    ? 'bg-white/20 text-white'
-                    : overdueReminderCount > 0
-                      ? 'bg-red-100 text-red-700'
-                      : 'bg-neutral-100 text-neutral-600'
-                }`}
-              >
-                {incompleteReminderCount}
-              </span>
+              <SquarePen className="h-4 w-4" />
             </button>
-
             <button
               type="button"
-              onClick={() => {
-                const next = activeDrawer === 'files' ? 'none' : 'files';
-                setActiveDrawer(next);
-                if (next === 'files') void loadAllFiles();
-              }}
-              className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                activeDrawer === 'files'
-                  ? 'border-neutral-900 bg-neutral-900 text-white'
-                  : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-100'
-              }`}
+              onClick={() => setSidebarCollapsed(true)}
+              title="Collapse sidebar (⌘\\)"
+              aria-label="Collapse sidebar"
+              className="btn-press n-muted n-hover hidden rounded-[4px] p-1.5 md:inline-flex"
             >
-              <span>Files</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                  activeDrawer === 'files'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-neutral-100 text-neutral-600'
-                }`}
-              >
-                {allFiles.length}
-              </span>
+              <PanelLeft className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Scrollable tree / templates */}
-        <div className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
-          {/* Pages */}
+        <div className="space-y-[1px] px-2 text-[13.5px]">
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            className="btn-press n-hover flex w-full items-center justify-between rounded-[4px] px-2 py-[5px]"
+          >
+            <span className="n-muted flex items-center gap-2.5">
+              <Search className="h-4 w-4" />
+              <span>Search</span>
+            </span>
+            <span className="n-muted font-mono text-[11px]">⌘K</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = activeDrawer === 'reminders' ? 'none' : 'reminders';
+              setActiveDrawer(next);
+              if (next === 'reminders') void loadReminders();
+            }}
+            className={`btn-press flex w-full items-center justify-between rounded-[4px] px-2 py-[5px] ${
+              activeDrawer === 'reminders' ? 'n-active' : 'n-hover'
+            }`}
+          >
+            <span className="n-muted flex items-center gap-2.5">
+              <Bell className="h-4 w-4" />
+              <span>Reminders</span>
+            </span>
+            <span
+              className={`rounded-[3px] px-1.5 py-0.5 text-[11px] font-medium ${
+                overdueReminderCount > 0 ? 'bg-[#EB5757]/15 text-[#EB5757]' : 'n-muted'
+              }`}
+            >
+              {incompleteReminderCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = activeDrawer === 'files' ? 'none' : 'files';
+              setActiveDrawer(next);
+              if (next === 'files') void loadAllFiles();
+            }}
+            className={`btn-press flex w-full items-center justify-between rounded-[4px] px-2 py-[5px] ${
+              activeDrawer === 'files' ? 'n-active' : 'n-hover'
+            }`}
+          >
+            <span className="n-muted flex items-center gap-2.5">
+              <FolderOpen className="h-4 w-4" />
+              <span>Files</span>
+            </span>
+            <span className="n-muted text-[11px]">{allFiles.length}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = activeDrawer === 'activity' ? 'none' : 'activity';
+              setActiveDrawer(next);
+              if (next === 'activity') void loadActivity();
+            }}
+            className={`btn-press flex w-full items-center justify-between rounded-[4px] px-2 py-[5px] ${
+              activeDrawer === 'activity' ? 'n-active' : 'n-hover'
+            }`}
+          >
+            <span className="n-muted flex items-center gap-2.5">
+              <Clock className="h-4 w-4" />
+              <span>Updates</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void openApiKeysModal('keys')}
+            className="btn-press n-muted n-hover flex w-full items-center gap-2.5 rounded-[4px] px-2 py-[5px]"
+          >
+            <Settings className="h-4 w-4" />
+            <span>Settings &amp; MCP</span>
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-5 overflow-y-auto px-2 py-4">
           <section>
-            <div className="mb-1 flex items-center justify-between px-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-                Pages
-              </span>
+            <div className="mb-1 flex items-center justify-between px-2">
+              <span className="n-muted text-[11.5px] font-medium">Workspace</span>
               <button
                 type="button"
                 onClick={() => void handleCreatePage()}
-                className="rounded px-1.5 py-0.5 text-xs font-medium text-neutral-600 hover:bg-neutral-200/70 hover:text-neutral-900"
+                title="Add page"
+                className="btn-press n-muted n-hover rounded-[3px] p-0.5"
               >
-                + New Page
+                <Plus className="h-3.5 w-3.5" />
               </button>
             </div>
 
             {loadingInitial ? (
-              <p className="px-2 py-2 text-xs text-neutral-400">Loading pages…</p>
+              <p className="n-muted px-2 py-2 text-xs">Loading pages…</p>
             ) : pageTree.length === 0 ? (
-              <p className="px-2 py-2 text-xs text-neutral-400">No pages yet.</p>
+              <p className="n-muted px-2 py-2 text-xs">No pages yet.</p>
             ) : (
               <div className="space-y-0.5">{pageTree.map((node) => renderPageNode(node, 0))}</div>
             )}
           </section>
 
-          {/* Templates */}
           <section>
-            <div className="mb-1 flex items-center justify-between px-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-                Templates
-              </span>
+            <div className="mb-1 flex items-center justify-between px-2">
+              <span className="n-muted text-[11.5px] font-medium">Templates</span>
               <button
                 type="button"
                 onClick={() => void handleCreatePage({ isTemplate: true })}
-                className="rounded px-1.5 py-0.5 text-xs font-medium text-neutral-600 hover:bg-neutral-200/70 hover:text-neutral-900"
+                title="New template"
+                className="btn-press n-muted n-hover rounded-[3px] p-0.5"
               >
-                + New Template
+                <Plus className="h-3.5 w-3.5" />
               </button>
             </div>
 
             {templates.length === 0 ? (
-              <p className="px-2 py-1 text-xs text-neutral-400">No templates yet.</p>
+              <p className="n-muted px-2 py-1 text-xs">No templates yet.</p>
             ) : (
               <div className="space-y-0.5">
                 {templates.map((tpl) => (
                   <div
                     key={tpl.id}
-                    className={`flex items-center justify-between gap-1.5 rounded-md px-2 py-1 text-sm ${
-                      activePageId === tpl.id
-                        ? 'bg-neutral-200/80 font-medium text-neutral-900'
-                        : 'text-neutral-700 hover:bg-neutral-200/50'
+                    className={`flex items-center justify-between gap-1.5 rounded-[4px] px-2 py-[4px] text-[13.5px] ${
+                      activePageId === tpl.id ? 'n-active' : 'n-hover'
                     }`}
                   >
                     <button
@@ -1035,13 +1083,17 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                       onClick={() => selectPage(tpl.id)}
                       className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                     >
-                      <span className="shrink-0 text-xs">{tpl.icon || '📋'}</span>
+                      {tpl.icon ? (
+                        <span className="shrink-0 text-xs">{tpl.icon}</span>
+                      ) : (
+                        <LayoutTemplate className="n-muted h-3.5 w-3.5 shrink-0" />
+                      )}
                       <span className="truncate">{tpl.title}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleUseTemplate(tpl.id)}
-                      className="shrink-0 rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100"
+                      className="btn-press n-border n-hover shrink-0 rounded-[3px] border px-1.5 py-0.5 text-[11px] font-medium"
                     >
                       Use
                     </button>
@@ -1051,30 +1103,83 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             )}
           </section>
         </div>
+
+        <div className="n-border space-y-[1px] border-t px-2 py-2 text-[13px]">
+          <button
+            type="button"
+            onClick={() => setNotionImportOpen(true)}
+            className="btn-press n-muted n-hover flex w-full items-center gap-2.5 rounded-[4px] px-2 py-[5px]"
+          >
+            <Download className="h-4 w-4" />
+            <span>Import Notion ZIP</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDarkMode((prev) => !prev)}
+            className="btn-press n-muted n-hover flex w-full items-center gap-2.5 rounded-[4px] px-2 py-[5px]"
+          >
+            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
+          </button>
+          <div className="flex items-center justify-between px-2 pt-1">
+            <span className="n-muted truncate text-[11px]">{userEmail}</span>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              title="Sign out"
+              aria-label="Sign out"
+              className="btn-press n-muted n-hover rounded-[4px] p-1"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
       </aside>
 
-      {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* Mobile header */}
-        <header className="flex items-center justify-between border-b border-neutral-200 px-4 py-2.5 md:hidden">
-          <button
-            type="button"
-            onClick={() => setMobileSidebarOpen(true)}
-            aria-label="Open sidebar"
-            className="rounded border border-neutral-200 px-2.5 py-1 text-xs font-medium text-neutral-700"
-          >
-            ☰ Menu
-          </button>
-          <span className="truncate px-3 text-sm font-medium text-neutral-800">
-            {activePage ? activePage.title : 'Taktis'}
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleCreatePage()}
-            className="rounded border border-neutral-200 px-2 py-1 text-xs font-medium text-neutral-700"
-          >
-            +
-          </button>
+        <header className="n-border flex h-[44px] items-center justify-between border-b px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label="Open sidebar"
+              className="btn-press n-hover rounded-[4px] p-1.5 md:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(false)}
+                title="Expand sidebar (⌘\\)"
+                aria-label="Expand sidebar"
+                className="btn-press n-muted n-hover hidden rounded-[4px] p-1.5 md:inline-flex"
+              >
+                <PanelLeft className="h-4 w-4" />
+              </button>
+            )}
+            <span className="truncate text-[13px] font-medium">
+              {activePage ? `${activePage.icon ? `${activePage.icon} ` : ''}${activePage.title}` : 'Taktis'}
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              title="Search (⌘K)"
+              aria-label="Search workspace"
+              className="btn-press n-muted n-hover rounded-[4px] p-1.5 md:hidden"
+            >
+              <Search className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void openApiKeysModal('keys')}
+              className="btn-press n-muted n-hover hidden rounded-[4px] px-2 py-1 text-[12.5px] md:inline-flex"
+            >
+              Share &amp; MCP
+            </button>
+          </div>
         </header>
 
         {shellError && (
@@ -1091,10 +1196,9 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         )}
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* Page Editor Canvas */}
-          <main className="flex-1 overflow-y-auto bg-white">
+          <main className="n-surface flex-1 overflow-y-auto">
             {loadingInitial || loadingPage ? (
-              <div className="flex h-full items-center justify-center text-sm text-neutral-400">
+              <div className="n-muted flex h-full items-center justify-center text-sm">
                 Loading…
               </div>
             ) : activePage ? (
@@ -1139,16 +1243,14 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center p-8 text-center">
-                <p className="text-base font-medium text-neutral-800">
-                  Your workspace is empty
-                </p>
-                <p className="mt-1 text-sm text-neutral-500">
-                  Create your first page to start taking notes, managing boards, and uploading files.
+                <p className="text-base font-medium">Your workspace is empty</p>
+                <p className="n-muted mt-1 text-sm">
+                  Create your first page to start taking notes, managing databases, and uploading files.
                 </p>
                 <button
                   type="button"
                   onClick={() => void handleCreatePage()}
-                  className="mt-4 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800"
+                  className="btn-press mt-4 rounded-[4px] bg-[#2383E2] px-4 py-2 text-sm font-medium text-white hover:bg-[#1B6EC2]"
                 >
                   + Create first page
                 </button>
@@ -1156,21 +1258,20 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             )}
           </main>
 
-          {/* Right Drawer: Reminders or Files */}
           {activeDrawer !== 'none' && (
-            <aside className="flex w-80 shrink-0 flex-col border-l border-neutral-200 bg-neutral-50">
+            <aside className="anim-panel-in n-sidebar n-border fixed inset-x-0 bottom-0 top-20 z-30 flex w-full flex-col rounded-t-xl border-t shadow-xl md:inset-x-auto md:top-0 md:static md:w-80 md:shrink-0 md:rounded-none md:border-t-0 md:border-l">
               {activeDrawer === 'reminders' ? (
                 <>
-                  <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-3">
+                  <div className="n-border flex items-center justify-between border-b px-4 py-3">
                     <div>
-                      <h2 className="text-sm font-semibold text-neutral-900">Reminders</h2>
-                      <p className="text-[11px] text-neutral-500">
+                      <h2 className="text-sm font-semibold">Reminders</h2>
+                      <p className="n-muted text-[11px]">
                         {incompleteReminderCount} open
                         {overdueReminderCount > 0 ? ` · ${overdueReminderCount} overdue` : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
-                      <label className="flex items-center gap-1 text-[11px] text-neutral-600">
+                      <label className="n-muted flex items-center gap-1 text-[11px]">
                         <input
                           type="checkbox"
                           checked={showCompletedReminders}
@@ -1179,23 +1280,23 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                             setShowCompletedReminders(next);
                             void loadReminders(next);
                           }}
-                          className="accent-neutral-900"
+                          className="accent-[#2383E2]"
                         />
                         Done
                       </label>
                       <button
                         type="button"
                         onClick={() => setActiveDrawer('none')}
-                        className="rounded px-1.5 py-0.5 text-sm text-neutral-400 hover:bg-neutral-200 hover:text-neutral-800"
+                        className="btn-press n-muted n-hover rounded-[4px] p-1"
                       >
-                        ×
+                        <X className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                  <div className="flex-1 space-y-2 overflow-y-auto p-3">
                     {reminders.length === 0 ? (
-                      <p className="py-8 text-center text-xs text-neutral-400">
+                      <p className="n-muted py-8 text-center text-xs">
                         No reminders found. Type /reminder in any page to add one.
                       </p>
                     ) : (
@@ -1207,7 +1308,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                         return (
                           <div
                             key={r.block_id}
-                            className="rounded-lg border border-neutral-200 bg-white p-2.5 text-xs"
+                            className="n-card-surface rounded-[4px] p-2.5 text-xs"
                           >
                             <div className="flex items-start gap-2">
                               <input
@@ -1215,14 +1316,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                                 checked={r.content.completed}
                                 onChange={() => void handleToggleReminder(r)}
                                 aria-label={`Mark ${r.content.title || 'reminder'} completed`}
-                                className="mt-0.5 h-3.5 w-3.5 rounded accent-neutral-900"
+                                className="mt-0.5 h-3.5 w-3.5 rounded accent-[#2383E2]"
                               />
                               <div className="min-w-0 flex-1">
                                 <p
                                   className={`font-medium ${
-                                    r.content.completed
-                                      ? 'text-neutral-400 line-through'
-                                      : 'text-neutral-900'
+                                    r.content.completed ? 'n-muted line-through' : ''
                                   }`}
                                 >
                                   {r.content.title || 'Untitled reminder'}
@@ -1230,7 +1329,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                                 {r.content.due_at && (
                                   <p
                                     className={`mt-0.5 text-[11px] ${
-                                      isOverdue ? 'font-medium text-red-600' : 'text-neutral-500'
+                                      isOverdue ? 'font-medium text-[#EB5757]' : 'n-muted'
                                     }`}
                                   >
                                     {isOverdue ? 'Overdue · ' : ''}
@@ -1238,14 +1337,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                                   </p>
                                 )}
                                 {r.content.note && (
-                                  <p className="mt-1 text-[11px] text-neutral-500">
-                                    {r.content.note}
-                                  </p>
+                                  <p className="n-muted mt-1 text-[11px]">{r.content.note}</p>
                                 )}
                                 <button
                                   type="button"
                                   onClick={() => selectPage(r.page_id)}
-                                  className="mt-1.5 text-[11px] font-medium text-neutral-600 underline decoration-neutral-300 hover:text-neutral-900"
+                                  className="n-muted mt-1.5 text-[11px] font-medium underline hover:opacity-80"
                                 >
                                   ↗ {r.page_title}
                                 </button>
@@ -1257,12 +1354,43 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                     )}
                   </div>
                 </>
+              ) : activeDrawer === 'activity' ? (
+                <>
+                  <div className="n-border flex items-center justify-between border-b px-4 py-3">
+                    <div>
+                      <h2 className="text-sm font-semibold">Updates</h2>
+                      <p className="n-muted text-[11px]">Human &amp; AI agent activity</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActiveDrawer('none')}
+                      className="btn-press n-muted n-hover rounded-[4px] p-1"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="flex-1 space-y-2 overflow-y-auto p-3 text-xs">
+                    {activityLog.length === 0 ? (
+                      <p className="n-muted py-8 text-center">No activity logged yet.</p>
+                    ) : (
+                      activityLog.map((entry) => (
+                        <div key={entry.id} className="n-card-surface rounded-[4px] p-2.5">
+                          <div className="n-muted flex items-center justify-between text-[11px]">
+                            <span className="font-mono">{entry.actor}</span>
+                            <span>{new Date(entry.created_at).toLocaleTimeString()}</span>
+                          </div>
+                          <p className="mt-1 font-medium">{entry.action}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
               ) : (
                 <>
-                  <div className="flex items-center justify-between border-b border-neutral-200 px-4 py-3">
+                  <div className="n-border flex items-center justify-between border-b px-4 py-3">
                     <div>
-                      <h2 className="text-sm font-semibold text-neutral-900">Files</h2>
-                      <p className="text-[11px] text-neutral-500">{allFiles.length} stored</p>
+                      <h2 className="text-sm font-semibold">Files</h2>
+                      <p className="n-muted text-[11px]">{allFiles.length} stored</p>
                     </div>
                     <div className="flex items-center gap-1.5">
                       <input
@@ -1281,25 +1409,24 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                         type="button"
                         disabled={uploadingDrawerFile}
                         onClick={() => drawerFileInputRef.current?.click()}
-                        className="rounded border border-neutral-200 bg-white px-2 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+                        className="btn-press n-border n-hover inline-flex items-center gap-1 rounded-[4px] border px-2 py-1 text-[11px] font-medium disabled:opacity-50"
                       >
-                        {uploadingDrawerFile ? 'Uploading…' : '+ Upload'}
+                        <Upload className="h-3 w-3" />
+                        <span>{uploadingDrawerFile ? 'Uploading…' : 'Upload'}</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setActiveDrawer('none')}
-                        className="rounded px-1.5 py-0.5 text-sm text-neutral-400 hover:bg-neutral-200 hover:text-neutral-800"
+                        className="btn-press n-muted n-hover rounded-[4px] p-1"
                       >
-                        ×
+                        <X className="h-4 w-4" />
                       </button>
                     </div>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                  <div className="flex-1 space-y-2 overflow-y-auto p-3">
                     {allFiles.length === 0 ? (
-                      <p className="py-8 text-center text-xs text-neutral-400">
-                        No files uploaded yet.
-                      </p>
+                      <p className="n-muted py-8 text-center text-xs">No files uploaded yet.</p>
                     ) : (
                       allFiles.map((f) => {
                         const editable = isTextEditableFile(f.name, f.mime_type);
@@ -1307,17 +1434,17 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                         return (
                           <div
                             key={f.id}
-                            className="rounded-lg border border-neutral-200 bg-white p-2.5 text-xs"
+                            className="n-card-surface rounded-[4px] p-2.5 text-xs"
                           >
-                            <p className="truncate font-medium text-neutral-900">{f.name}</p>
-                            <p className="mt-0.5 truncate text-[11px] text-neutral-500">
+                            <p className="truncate font-medium">{f.name}</p>
+                            <p className="n-muted mt-0.5 truncate text-[11px]">
                               {formatFileSize(f.size_bytes)} · {f.mime_type}
                             </p>
                             {linkedPage && (
                               <button
                                 type="button"
                                 onClick={() => selectPage(linkedPage.id)}
-                                className="mt-1 truncate text-[11px] text-neutral-600 underline decoration-neutral-300 hover:text-neutral-900"
+                                className="n-muted mt-1 truncate text-[11px] underline hover:opacity-80"
                               >
                                 ↗ {linkedPage.title}
                               </button>
@@ -1326,7 +1453,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                               <a
                                 href={`/api/v1/files/${f.id}/download`}
                                 download={f.name}
-                                className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100"
+                                className="n-border n-hover rounded-[4px] border px-2 py-0.5 text-[11px] font-medium"
                               >
                                 Download
                               </a>
@@ -1334,7 +1461,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                                 <button
                                   type="button"
                                   onClick={() => setEditingDrawerFile(f)}
-                                  className="rounded border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100"
+                                  className="n-border n-hover rounded-[4px] border px-2 py-0.5 text-[11px] font-medium"
                                 >
                                   Edit
                                 </button>
@@ -1342,7 +1469,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                               <button
                                 type="button"
                                 onClick={() => void handleDrawerFileDelete(f.id)}
-                                className="rounded border border-red-200 bg-white px-2 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-50"
+                                className="rounded-[4px] border border-red-200 px-2 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-50"
                               >
                                 Delete
                               </button>
@@ -1359,7 +1486,126 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         </div>
       </div>
 
-      {/* Inline File Text Editor Modal (from Files drawer) */}
+      {cmdOpen && (
+        <div
+          onClick={() => setCmdOpen(false)}
+          className="anim-backdrop-in fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 pt-20"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="anim-modal-in n-surface n-border w-full max-w-[540px] overflow-hidden rounded-[8px] border shadow-2xl"
+          >
+            <div className="n-border flex items-center gap-2.5 border-b px-4 py-3">
+              <Search className="n-muted h-4 w-4" />
+              <input
+                ref={cmdInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search pages, blocks, files or run an action…"
+                className="flex-1 bg-transparent text-[14px] outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setCmdOpen(false)}
+                className="n-border n-muted rounded-[3px] border px-1.5 py-0.5 font-mono text-[10px]"
+              >
+                ESC
+              </button>
+            </div>
+            <div className="max-h-80 overflow-y-auto p-2 text-[13px]">
+              {searching ? (
+                <p className="n-muted py-6 text-center text-xs">Searching…</p>
+              ) : searchQuery.trim() && searchResults ? (
+                <div className="space-y-2">
+                  {searchResults.pages.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        selectPage(p.id);
+                        setSearchQuery('');
+                      }}
+                      className="n-hover flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left"
+                    >
+                      <span>{p.icon || '📄'}</span>
+                      <span className="truncate font-medium">{p.title}</span>
+                    </button>
+                  ))}
+                  {searchResults.blocks.slice(0, 6).map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => {
+                        selectPage(b.page_id);
+                        setSearchQuery('');
+                      }}
+                      className="n-hover w-full rounded-[4px] px-2.5 py-1.5 text-left"
+                    >
+                      <p className="truncate">{extractBlockSnippet(b)}</p>
+                      <p className="n-muted truncate text-[11px]">
+                        in {pageTitleMap.get(b.page_id)?.title ?? 'Page'}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {pages
+                    .filter((p) => !p.is_template && !p.archived)
+                    .slice(0, 6)
+                    .map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => selectPage(p.id)}
+                        className="n-hover flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left"
+                      >
+                        <span>{p.icon || '📄'}</span>
+                        <span className="truncate font-medium">{p.title}</span>
+                      </button>
+                    ))}
+                  <div className="n-border my-1.5 border-t" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCmdOpen(false);
+                      void handleCreatePage();
+                    }}
+                    className="n-hover flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left"
+                  >
+                    <Plus className="n-muted h-3.5 w-3.5" />
+                    <span>New page</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCmdOpen(false);
+                      setNotionImportOpen(true);
+                    }}
+                    className="n-hover flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left"
+                  >
+                    <Download className="n-muted h-3.5 w-3.5" />
+                    <span>Import from Notion (.zip)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCmdOpen(false);
+                      void openApiKeysModal('keys');
+                    }}
+                    className="n-hover flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left"
+                  >
+                    <Settings className="n-muted h-3.5 w-3.5" />
+                    <span>Settings &amp; MCP (API Keys / OAuth 2.1)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {editingDrawerFile && (
         <TextFileEditorModal
           file={editingDrawerFile}
@@ -1371,255 +1617,344 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         />
       )}
 
-      {/* API Keys & Agent Integration Modal */}
       {keysModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="API Keys"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          aria-label="Settings and MCP"
+          className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
         >
-          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl">
-            <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-3.5">
+          <div className="anim-modal-in n-surface n-border flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-[8px] border shadow-2xl">
+            <div className="n-border flex items-center justify-between border-b px-5 py-3">
               <div>
-                <h2 className="text-base font-semibold text-neutral-900">
-                  API Keys &amp; AI Agent Access
-                </h2>
-                <p className="text-xs text-neutral-500">
-                  Generate Bearer tokens (`sb_...`) for REST and Streamable HTTP MCP clients.
-                </p>
+                <h2 className="text-[14px] font-semibold">Settings &amp; AI Agent Access</h2>
+                <p className="n-muted text-[11.5px]">{userEmail}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setKeysModalOpen(false)}
-                className="rounded px-2 py-1 text-sm text-neutral-500 hover:bg-neutral-100"
+                className="btn-press n-muted n-hover rounded-[4px] p-1"
               >
-                ×
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              <form onSubmit={(e) => void handleCreateApiKey(e)} className="flex gap-2">
-                <input
-                  type="text"
-                  value={newKeyName}
-                  onChange={(e) => setNewKeyName(e.target.value)}
-                  placeholder="Key label (e.g. Friend Claude MCP)"
-                  required
-                  className="min-w-0 flex-1 rounded-lg border border-neutral-200 px-3 py-1.5 text-sm text-neutral-900 outline-none focus:border-neutral-400"
-                />
-                <button
-                  type="submit"
-                  disabled={keysLoading || !newKeyName.trim()}
-                  className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
-                >
-                  Create key
-                </button>
-              </form>
+            <div className="n-border flex gap-4 border-b px-5">
+              {(
+                [
+                  { id: 'keys', label: 'API Keys', icon: KeyRound },
+                  { id: 'oauth', label: 'OAuth 2.1 Clients', icon: Lock },
+                  { id: 'snippets', label: 'MCP & REST', icon: Terminal },
+                  { id: 'password', label: 'Password', icon: Settings },
+                ] as const
+              ).map((t) => {
+                const Icon = t.icon;
+                const active = settingsTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setSettingsTab(t.id)}
+                    className={`relative inline-flex items-center gap-1.5 py-2.5 text-[13px] ${
+                      active ? 'font-medium' : 'n-muted'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span>{t.label}</span>
+                    {active && <span className="absolute inset-x-0 bottom-0 h-[2px] bg-current" />}
+                  </button>
+                );
+              })}
+            </div>
 
-              {createdRawKey && (
-                <div className="rounded-lg border border-amber-300 bg-amber-50 p-3">
-                  <p className="text-xs font-semibold text-amber-900">
-                    Copy your new API key now — it will not be shown again:
-                  </p>
-                  <div className="mt-2 flex items-center gap-2">
-                    <code className="min-w-0 flex-1 overflow-x-auto rounded border border-amber-200 bg-white px-2.5 py-1.5 font-mono text-xs text-neutral-900">
-                      {createdRawKey}
-                    </code>
+            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+              {settingsTab === 'keys' && (
+                <>
+                  <form onSubmit={(e) => void handleCreateApiKey(e)} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newKeyName}
+                      onChange={(e) => setNewKeyName(e.target.value)}
+                      placeholder="Key label (e.g. Claude Desktop MCP)"
+                      required
+                      className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-3 py-1.5 text-sm outline-none focus:border-[#2383E2]"
+                    />
                     <button
-                      type="button"
-                      onClick={() => void copyToClipboard(createdRawKey, 'key')}
-                      className="shrink-0 rounded bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800"
+                      type="submit"
+                      disabled={keysLoading || !newKeyName.trim()}
+                      className="btn-press rounded-[4px] bg-[#2383E2] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
                     >
-                      {copiedLabel === 'key' ? 'Copied!' : 'Copy'}
+                      Create key
                     </button>
-                  </div>
-                </div>
-              )}
+                  </form>
 
-              <div>
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-400">
-                  Existing keys
-                </h3>
-                {keysLoading && apiKeys.length === 0 ? (
-                  <p className="text-xs text-neutral-400">Loading keys…</p>
-                ) : apiKeys.length === 0 ? (
-                  <p className="text-xs text-neutral-400">No API keys created yet.</p>
-                ) : (
-                  <div className="divide-y divide-neutral-100 rounded-lg border border-neutral-200">
-                    {apiKeys.map((k) => (
-                      <div
-                        key={k.id}
-                        className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-medium text-neutral-900">{k.name}</p>
-                          <p className="text-[11px] text-neutral-500">
-                            <span className="font-mono">{k.key_prefix}…</span> · Created{' '}
-                            {new Date(k.created_at).toLocaleDateString()}
-                            {k.last_used_at
-                              ? ` · Last used ${new Date(k.last_used_at).toLocaleDateString()}`
-                              : ''}
-                          </p>
-                        </div>
+                  {createdRawKey && (
+                    <div className="rounded-[4px] border border-amber-300 bg-amber-50 p-3 text-neutral-900">
+                      <p className="text-xs font-semibold text-amber-900">
+                        Copy your new API key now — it will not be shown again:
+                      </p>
+                      <div className="mt-2 flex items-center gap-2">
+                        <code className="min-w-0 flex-1 overflow-x-auto rounded border border-amber-200 bg-white px-2.5 py-1.5 font-mono text-xs">
+                          {createdRawKey}
+                        </code>
                         <button
                           type="button"
-                          onClick={() => void handleRevokeApiKey(k.id)}
-                          className="shrink-0 rounded border border-red-200 px-2.5 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
+                          onClick={() => void copyToClipboard(createdRawKey, 'key')}
+                          className="btn-press inline-flex shrink-0 items-center gap-1 rounded bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white"
                         >
-                          Revoke
+                          {copiedLabel === 'key' ? (
+                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-3.5 w-3.5" />
+                          )}
+                          <span>{copiedLabel === 'key' ? 'Copied' : 'Copy'}</span>
                         </button>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                    </div>
+                  )}
 
-              <div className="space-y-3 border-t border-neutral-200 pt-4">
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-neutral-800">
-                      Streamable HTTP MCP Config (`/api/mcp`)
-                    </span>
+                  {keysLoading && apiKeys.length === 0 ? (
+                    <p className="n-muted">Loading keys…</p>
+                  ) : apiKeys.length === 0 ? (
+                    <p className="n-muted">No API keys created yet.</p>
+                  ) : (
+                    <div className="n-border divide-y rounded-[4px] border">
+                      {apiKeys.map((k) => (
+                        <div key={k.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                          <div className="min-w-0">
+                            <p className="font-medium">{k.name}</p>
+                            <p className="n-muted text-[11px]">
+                              <span className="font-mono">{k.key_prefix}…</span> · Created{' '}
+                              {new Date(k.created_at).toLocaleDateString()}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRevokeApiKey(k.id)}
+                            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-red-200 px-2.5 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Revoke</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {settingsTab === 'oauth' && (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="n-muted text-[11.5px]">
+                      Discovery: <code className="font-mono">{origin}/.well-known/oauth-protected-resource</code>
+                    </p>
                     <button
                       type="button"
-                      onClick={() => void copyToClipboard(mcpSnippet, 'mcp')}
-                      className="text-xs font-medium text-neutral-600 hover:text-neutral-900"
+                      onClick={() => {
+                        setNewOAuthName((prev) => prev || 'Gemini Web');
+                        setNewOAuthRedirects(
+                          'https://oauth-redirect.googleusercontent.com/r/*, https://oauth-redirect-sandbox.googleusercontent.com/r/*, https://gemini.google.com/app'
+                        );
+                      }}
+                      className="btn-press n-border n-hover rounded-[4px] border px-2 py-1 text-[11px] font-medium"
                     >
-                      {copiedLabel === 'mcp' ? 'Copied!' : 'Copy JSON'}
+                      Use Gemini Web preset
                     </button>
                   </div>
-                  <pre className="overflow-x-auto rounded-lg bg-neutral-900 p-3 font-mono text-[11px] text-neutral-100">
-                    {mcpSnippet}
-                  </pre>
-                </div>
-
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <span className="text-xs font-semibold text-neutral-800">
-                      REST OpenAPI (`/api/v1/openapi.json`)
-                    </span>
+                  <form
+                    onSubmit={(e) => void handleCreateOAuthClient(e)}
+                    className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+                  >
+                    <input
+                      type="text"
+                      value={newOAuthName}
+                      onChange={(e) => setNewOAuthName(e.target.value)}
+                      placeholder="Client name (e.g. Claude Web)"
+                      required
+                      className="n-border rounded-[4px] border bg-transparent px-3 py-1.5 text-xs outline-none focus:border-[#2383E2]"
+                    />
+                    <input
+                      type="text"
+                      value={newOAuthRedirects}
+                      onChange={(e) => setNewOAuthRedirects(e.target.value)}
+                      placeholder="Redirect URIs (comma-separated)"
+                      className="n-border rounded-[4px] border bg-transparent px-3 py-1.5 text-xs outline-none focus:border-[#2383E2]"
+                    />
                     <button
-                      type="button"
-                      onClick={() => void copyToClipboard(restSnippet, 'rest')}
-                      className="text-xs font-medium text-neutral-600 hover:text-neutral-900"
+                      type="submit"
+                      disabled={keysLoading || !newOAuthName.trim()}
+                      className="btn-press rounded-[4px] bg-[#2383E2] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
                     >
-                      {copiedLabel === 'rest' ? 'Copied!' : 'Copy curl'}
+                      Create OAuth Client
                     </button>
+                  </form>
+
+                  {createdOAuthCreds && (
+                    <div className="space-y-1.5 rounded-[4px] border border-amber-300 bg-amber-50 p-3 text-xs text-neutral-900">
+                      <p className="font-semibold text-amber-900">
+                        Copy your OAuth credentials now — the secret will not be shown again:
+                      </p>
+                      <p className="font-mono text-[11px]">client_id: {createdOAuthCreds.client_id}</p>
+                      {createdOAuthCreds.client_secret && (
+                        <p className="font-mono text-[11px]">
+                          client_secret: {createdOAuthCreds.client_secret}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {oauthClients.length > 0 && (
+                    <div className="n-border divide-y rounded-[4px] border">
+                      {oauthClients.map((c) => (
+                        <div key={c.id} className="flex items-center justify-between gap-3 px-3 py-2">
+                          <div className="min-w-0">
+                            <p className="font-medium">{c.name}</p>
+                            <p className="n-muted truncate font-mono text-[11px]">{c.client_id}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleRevokeOAuthClient(c.id)}
+                            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-red-200 px-2.5 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Revoke</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {settingsTab === 'snippets' && (
+                <div className="space-y-4">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="font-semibold">Streamable HTTP MCP Config (`/api/mcp`)</span>
+                      <button
+                        type="button"
+                        onClick={() => void copyToClipboard(mcpSnippet, 'mcp')}
+                        className="n-muted inline-flex items-center gap-1 font-medium hover:opacity-80"
+                      >
+                        {copiedLabel === 'mcp' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedLabel === 'mcp' ? 'Copied' : 'Copy JSON'}</span>
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-[4px] bg-[#202020] p-3 font-mono text-[11px] text-neutral-100">
+                      {mcpSnippet}
+                    </pre>
                   </div>
-                  <pre className="overflow-x-auto rounded-lg bg-neutral-900 p-3 font-mono text-[11px] text-neutral-100">
-                    {restSnippet}
-                  </pre>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="font-semibold">REST OpenAPI (`/api/v1/openapi.json`)</span>
+                      <button
+                        type="button"
+                        onClick={() => void copyToClipboard(restSnippet, 'rest')}
+                        className="n-muted inline-flex items-center gap-1 font-medium hover:opacity-80"
+                      >
+                        {copiedLabel === 'rest' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                        <span>{copiedLabel === 'rest' ? 'Copied' : 'Copy curl'}</span>
+                      </button>
+                    </div>
+                    <pre className="overflow-x-auto rounded-[4px] bg-[#202020] p-3 font-mono text-[11px] text-neutral-100">
+                      {restSnippet}
+                    </pre>
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {settingsTab === 'password' && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setPasswordError(null);
+                    setPasswordSuccess(false);
+                    if (newPassword.length < 8) {
+                      setPasswordError('Password must be at least 8 characters.');
+                      return;
+                    }
+                    if (newPassword !== confirmPassword) {
+                      setPasswordError('Passwords do not match.');
+                      return;
+                    }
+                    setPasswordSaving(true);
+                    try {
+                      const supabase = getBrowserClient();
+                      const { error } = await supabase.auth.updateUser({ password: newPassword });
+                      if (error) {
+                        setPasswordError(error.message);
+                        return;
+                      }
+                      setPasswordSuccess(true);
+                      setNewPassword('');
+                      setConfirmPassword('');
+                    } catch (err) {
+                      setPasswordError(err instanceof Error ? err.message : 'Failed to update password');
+                    } finally {
+                      setPasswordSaving(false);
+                    }
+                  }}
+                  className="max-w-sm space-y-3"
+                >
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">New password</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="At least 8 characters"
+                      className="n-border w-full rounded-[4px] border bg-transparent px-3 py-2 text-sm outline-none focus:border-[#2383E2]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium">Confirm new password</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Repeat new password"
+                      className="n-border w-full rounded-[4px] border bg-transparent px-3 py-2 text-sm outline-none focus:border-[#2383E2]"
+                    />
+                  </div>
+                  {passwordError && (
+                    <p className="rounded bg-red-50 px-3 py-2 text-xs text-red-700">{passwordError}</p>
+                  )}
+                  {passwordSuccess && (
+                    <p className="rounded bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                      Password updated. You can use it next time you sign in.
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={passwordSaving}
+                    className="btn-press rounded-[4px] bg-[#2383E2] px-4 py-2 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
+                  >
+                    {passwordSaving ? 'Updating…' : 'Update password'}
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Change Password Modal */}
-      {passwordModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-6 shadow-xl">
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
-              <div>
-                <h3 className="text-sm font-semibold text-neutral-900">Change password</h3>
-                <p className="text-xs text-neutral-500">{userEmail}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPasswordModalOpen(false)}
-                className="rounded border border-neutral-200 px-2.5 py-1 text-xs font-medium text-neutral-600 hover:bg-neutral-100"
-              >
-                Close
-              </button>
-            </div>
-
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                setPasswordError(null);
-                setPasswordSuccess(false);
-                if (newPassword.length < 8) {
-                  setPasswordError('Password must be at least 8 characters.');
-                  return;
-                }
-                if (newPassword !== confirmPassword) {
-                  setPasswordError('Passwords do not match.');
-                  return;
-                }
-                setPasswordSaving(true);
-                try {
-                  const supabase = getBrowserClient();
-                  const { error } = await supabase.auth.updateUser({ password: newPassword });
-                  if (error) {
-                    setPasswordError(error.message);
-                    return;
-                  }
-                  setPasswordSuccess(true);
-                  setNewPassword('');
-                  setConfirmPassword('');
-                } catch (err) {
-                  setPasswordError(err instanceof Error ? err.message : 'Failed to update password');
-                } finally {
-                  setPasswordSaving(false);
-                }
-              }}
-              className="mt-4 space-y-3"
-            >
-              <div>
-                <label className="mb-1 block text-xs font-medium text-neutral-700">
-                  New password
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="At least 8 characters"
-                  className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm text-neutral-900 outline-none focus:border-neutral-400"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-neutral-700">
-                  Confirm new password
-                </label>
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Repeat new password"
-                  className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm text-neutral-900 outline-none focus:border-neutral-400"
-                />
-              </div>
-
-              {passwordError && (
-                <p className="rounded bg-red-50 px-3 py-2 text-xs text-red-700">
-                  {passwordError}
-                </p>
-              )}
-              {passwordSuccess && (
-                <p className="rounded bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
-                  Password updated. You can use it next time you sign in.
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={passwordSaving}
-                className="w-full rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
-              >
-                {passwordSaving ? 'Updating…' : 'Update password'}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+      <NotionImportModal
+        open={notionImportOpen}
+        onClose={() => setNotionImportOpen(false)}
+        onImported={async (firstPageId) => {
+          await Promise.all([loadPages(), loadAllFiles(), loadReminders()]);
+          if (firstPageId) {
+            selectPage(firstPageId);
+          }
+        }}
+      />
     </div>
   );
 }

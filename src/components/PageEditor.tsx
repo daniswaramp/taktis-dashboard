@@ -9,6 +9,7 @@ import {
   type Page,
   type ReminderContent,
 } from '@/lib/types';
+import { DatabaseView } from './DatabaseView';
 import { FileBlock, uploadFileViaSignedUrl } from './FileBlock';
 import { createDefaultKanbanContent, KanbanBlock } from './KanbanBlock';
 import { filterSlashCommands, SlashMenu, type SlashCommandItem } from './SlashMenu';
@@ -53,6 +54,8 @@ function getDefaultContent(type: BlockType): Record<string, unknown> {
       return { file_id: null };
     case 'child_page':
       return { title: 'Untitled' };
+    case 'database_view':
+      return { database_id: '', view_id: null };
   }
 }
 
@@ -210,7 +213,6 @@ export function PageEditor({
   const slashFileInputRef = useRef<HTMLInputElement | null>(null);
   const pendingFileSlashRef = useRef<{ blockId: string; replaceCurrent: boolean } | null>(null);
 
-  // Flush pending debounced edits and clean up timers when switching pages or unmounting.
   useEffect(() => {
     mountedPageIdRef.current = page.id;
     setSaveStatus('idle');
@@ -820,6 +822,40 @@ export function PageEditor({
       return;
     }
 
+    if (item.action === 'database_view') {
+      if (isEmptyAfterStrip) {
+        cancelPendingBlockSave(blockId);
+      } else {
+        updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
+      }
+      try {
+        const dbRes = await fetch('/api/v1/pages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: 'Project Database',
+            parent_id: targetPageId,
+            icon: '⊞',
+            is_database: true,
+          }),
+        });
+        if (!dbRes.ok) throw new Error('Failed to create database');
+        const dbData = (await dbRes.json()) as { page: Page };
+        onPagesRefresh();
+        const created = await insertBlockAfter(blockId, 'database_view', {
+          database_id: dbData.page.id,
+          view_id: null,
+        });
+        if (mountedPageIdRef.current !== targetPageId) return;
+        if (isEmptyAfterStrip && created) {
+          await deleteBlockById(blockId, false);
+        }
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : 'Failed to create database');
+      }
+      return;
+    }
+
     const freshContent = getDefaultContent(item.action);
     if (isEmptyAfterStrip) {
       await convertBlockType(blockId, item.action, freshContent);
@@ -1062,7 +1098,6 @@ export function PageEditor({
         </div>
       )}
 
-      {/* Top breadcrumbs + actions */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500">
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           {breadcrumbs.map((ancestor) => (
@@ -1138,7 +1173,6 @@ export function PageEditor({
         </div>
       </div>
 
-      {/* Page icon + title */}
       <div className="mb-6 flex items-center gap-3 border-b border-neutral-100 pb-4">
         <input
           type="text"
@@ -1159,6 +1193,104 @@ export function PageEditor({
         />
       </div>
 
+      {page.updated_by && (
+        <p className="-mt-4 mb-4 text-[11px] text-neutral-400">
+          Last updated by <span className="font-medium text-neutral-600">{page.updated_by}</span>
+        </p>
+      )}
+
+      {(() => {
+        const parentDb = page.parent_id
+          ? allPages.find((p) => p.id === page.parent_id && p.is_database)
+          : null;
+        if (!parentDb || !parentDb.database_schema?.properties?.length) return null;
+        const props = page.properties ?? {};
+        const patchProp = async (patch: Record<string, unknown>) => {
+          const res = await fetch(`/api/v1/pages/${page.id}/properties`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patch),
+          });
+          if (res.ok) {
+            onPagesRefresh();
+          }
+        };
+        return (
+          <div className="mb-5 rounded-lg border border-neutral-200 bg-neutral-50/70 p-3">
+            <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+              Properties · {parentDb.title}
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {parentDb.database_schema.properties.map((prop) => {
+                const val = props[prop.id];
+                return (
+                  <div key={prop.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-neutral-500">{prop.name}</span>
+                    {prop.type === 'status' || prop.type === 'priority' || prop.type === 'select' ? (
+                      <select
+                        value={typeof val === 'string' ? val : ''}
+                        onChange={(e) => void patchProp({ [prop.id]: e.target.value || null })}
+                        className="rounded border border-neutral-200 bg-white px-2 py-0.5 text-xs text-neutral-800 outline-none"
+                      >
+                        <option value="">—</option>
+                        {(prop.options ?? []).map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : prop.type === 'date' ? (
+                      <input
+                        type="date"
+                        value={typeof val === 'string' ? val.slice(0, 10) : ''}
+                        onChange={(e) => void patchProp({ [prop.id]: e.target.value || null })}
+                        className="rounded border border-neutral-200 bg-white px-2 py-0.5 text-xs text-neutral-800 outline-none"
+                      />
+                    ) : prop.type === 'checkbox' ? (
+                      <input
+                        type="checkbox"
+                        checked={Boolean(val)}
+                        onChange={(e) => void patchProp({ [prop.id]: e.target.checked })}
+                        className="h-3.5 w-3.5 accent-neutral-900"
+                      />
+                    ) : (
+                      <input
+                        type={prop.type === 'number' ? 'number' : 'text'}
+                        defaultValue={
+                          Array.isArray(val) ? val.join(', ') : val !== undefined && val !== null ? String(val) : ''
+                        }
+                        onBlur={(e) => {
+                          const raw = e.target.value.trim();
+                          const nextVal =
+                            prop.type === 'multi_select'
+                              ? raw.split(',').map((s) => s.trim()).filter(Boolean)
+                              : prop.type === 'number'
+                              ? raw === '' ? null : Number(raw)
+                              : raw || null;
+                          void patchProp({ [prop.id]: nextVal });
+                        }}
+                        className="w-40 rounded border border-neutral-200 bg-white px-2 py-0.5 text-xs text-neutral-800 outline-none"
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
+      {page.is_database && (
+        <div className="mb-6">
+          <DatabaseView
+            databaseId={page.id}
+            initialDatabase={page}
+            allPages={allPages}
+            onOpenPage={onSelectPage}
+          />
+        </div>
+      )}
+
       {errorBanner && (
         <div className="mb-4 flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           <span>{errorBanner}</span>
@@ -1178,7 +1310,6 @@ export function PageEditor({
         </div>
       )}
 
-      {/* Blocks */}
       <div className="space-y-1.5">
         {blocks.length === 0 ? (
           <button
@@ -1231,7 +1362,6 @@ export function PageEditor({
                   </button>
                 </div>
 
-                {/* Block content */}
                 <div className="relative min-w-0 flex-1">
                   {block.type === 'paragraph' && (
                     <AutoResizeTextarea
@@ -1664,6 +1794,23 @@ export function PageEditor({
                     );
                   })()}
 
+                  {block.type === 'database_view' && (() => {
+                    const dbId =
+                      typeof block.content?.database_id === 'string'
+                        ? block.content.database_id
+                        : '';
+                    if (!dbId) return null;
+                    return (
+                      <div className="my-2">
+                        <DatabaseView
+                          databaseId={dbId}
+                          allPages={allPages}
+                          onOpenPage={onSelectPage}
+                        />
+                      </div>
+                    );
+                  })()}
+
                   {block.type === 'kanban' && (
                     <div className="my-1.5">
                       <KanbanBlock
@@ -1789,7 +1936,6 @@ export function PageEditor({
         )}
       </div>
 
-      {/* Bottom add block prompt */}
       <div className="mt-6 flex items-center gap-3 pb-16">
         <button
           type="button"

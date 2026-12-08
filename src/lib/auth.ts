@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { verifyOAuthAccessToken, type OAuthTokenLookup } from './oauth';
 import { getServiceClient, getSessionClient } from './supabase';
 import { HttpError, type AuthContext } from './types';
 
@@ -11,20 +12,15 @@ export interface ApiKeyLookupResult {
 export interface AuthDeps {
   findApiKeyByHash?: (hash: string) => Promise<ApiKeyLookupResult | null>;
   touchApiKeyLastUsed?: (id: string) => Promise<void>;
+  verifyOAuthToken?: (rawToken: string) => Promise<OAuthTokenLookup | null>;
   getSessionUser?: () => Promise<{ email?: string | null } | null>;
   isEmailAllowed?: (email: string) => Promise<boolean>;
 }
 
-/**
- * Computes the SHA-256 hex digest for an API key.
- */
 export function hashApiKey(raw: string): string {
   return crypto.createHash('sha256').update(raw).digest('hex');
 }
 
-/**
- * Generates a new workspace API key, its display prefix, and its SHA-256 hash.
- */
 export function generateApiKey(): { raw: string; prefix: string; hash: string } {
   const raw = `sb_${crypto.randomBytes(24).toString('hex')}`;
   const prefix = raw.slice(0, 10);
@@ -78,7 +74,6 @@ async function defaultIsEmailAllowed(email: string): Promise<boolean> {
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean);
 
-  // Defense-in-depth: if ALLOWED_EMAILS is configured, enforce membership in addition to DB table.
   if (envAllowlist.length > 0 && !envAllowlist.includes(normalized)) {
     return false;
   }
@@ -111,9 +106,6 @@ async function defaultIsEmailAllowed(email: string): Promise<boolean> {
   return false;
 }
 
-/**
- * Authenticates an incoming request via Bearer API key or Supabase cookie session.
- */
 export async function authenticateRequest(
   req: Request,
   deps: AuthDeps = {}
@@ -129,6 +121,21 @@ export async function authenticateRequest(
     const token = match[1].trim();
     if (!token) {
       throw new HttpError(401, 'Invalid Authorization header', 'UNAUTHORIZED');
+    }
+
+    if (token.startsWith('sbo_')) {
+      const verifyOAuth = deps.verifyOAuthToken ?? ((raw) => verifyOAuthAccessToken(raw));
+      const oauth = await verifyOAuth(token);
+      if (!oauth) {
+        throw new HttpError(401, 'Invalid or expired OAuth token', 'INVALID_OAUTH_TOKEN');
+      }
+      const label = oauth.client_name || oauth.client_id;
+      const actor = oauth.user_email ? `${label} (${oauth.user_email})` : label;
+      return {
+        kind: 'oauth',
+        actor,
+        clientId: oauth.client_id,
+      };
     }
 
     const hash = hashApiKey(token);
@@ -172,31 +179,22 @@ export async function authenticateRequest(
   };
 }
 
-/**
- * Requires either a valid API key or an authorized human session.
- */
 export async function requireAuth(req: Request, deps?: AuthDeps): Promise<AuthContext> {
   return authenticateRequest(req, deps);
 }
 
-/**
- * Requires an authorized human Supabase session; rejects Bearer API keys with 403.
- */
 export async function requireSessionAuth(req: Request, deps?: AuthDeps): Promise<AuthContext> {
   const ctx = await authenticateRequest(req, deps);
   if (ctx.kind !== 'user') {
     throw new HttpError(
       403,
-      'Session authentication required; API keys are not permitted',
+      'Session authentication required; Bearer tokens are not permitted',
       'FORBIDDEN'
     );
   }
   return ctx;
 }
 
-/**
- * Converts an error into a consistent JSON HTTP response.
- */
 export function jsonError(err: unknown): Response {
   if (err instanceof HttpError) {
     return Response.json(

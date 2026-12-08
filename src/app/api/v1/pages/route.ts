@@ -1,12 +1,14 @@
 import { jsonError, requireAuth } from '@/lib/auth';
 import {
+  isPlainObject,
   normalizeNullableId,
   optionalBoolean,
   optionalNullableString,
   optionalNumber,
   readJsonObject,
 } from '@/lib/http';
-import { createPage, listPages } from '@/lib/workspace';
+import { createDefaultProjectDatabaseSchema, type DatabaseSchema } from '@/lib/types';
+import { createDatabaseView, createPage, listPages } from '@/lib/workspace';
 
 export async function GET(req: Request): Promise<Response> {
   try {
@@ -31,16 +33,35 @@ export async function POST(req: Request): Promise<Response> {
     const parentId = normalizeNullableId(optionalNullableString(body, 'parent_id'));
     const icon = optionalNullableString(body, 'icon');
     const isTemplate = optionalBoolean(body, 'is_template');
+    const isDatabase = optionalBoolean(body, 'is_database');
     const position = optionalNumber(body, 'position');
+    const databaseSchema = isPlainObject(body.database_schema)
+      ? (body.database_schema as unknown as DatabaseSchema)
+      : isDatabase
+      ? createDefaultProjectDatabaseSchema()
+      : undefined;
+    const properties = isPlainObject(body.properties) ? body.properties : undefined;
 
     const page = await createPage({
       title: title ?? undefined,
       parent_id: parentId,
       icon,
       is_template: isTemplate,
+      is_database: isDatabase,
+      database_schema: databaseSchema,
+      properties,
       position,
       actor: auth.actor,
     });
+
+    if (page.is_database) {
+      await createDatabaseView(page.id, { name: 'Table', view_type: 'table' });
+      await createDatabaseView(page.id, {
+        name: 'Board',
+        view_type: 'board',
+        config: { group_by: 'status' },
+      });
+    }
 
     return Response.json({ page }, { status: 201 });
   } catch (err) {
