@@ -1500,11 +1500,11 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       {cmdOpen && (
         <div
           onClick={() => setCmdOpen(false)}
-          className="anim-backdrop-in fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 pt-20"
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 pt-20"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="anim-modal-in n-surface n-border w-full max-w-[540px] overflow-hidden rounded-[8px] border shadow-2xl"
+            className="n-surface n-border w-full max-w-[540px] overflow-hidden rounded-[8px] border shadow-2xl"
           >
             <div className="n-border flex items-center gap-2.5 border-b px-4 py-3">
               <Search className="n-muted h-4 w-4" />
@@ -1820,7 +1820,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                         <button
                           type="button"
                           onClick={() => void copyToClipboard(createdOAuthCreds.client_id, 'oauth_id')}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-amber-100"
+                          className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-amber-100"
                         >
                           {copiedLabel === 'oauth_id' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                           <span>{copiedLabel === 'oauth_id' ? 'Copied' : 'Copy ID'}</span>
@@ -1836,7 +1836,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                             onClick={() =>
                               void copyToClipboard(createdOAuthCreds.client_secret!, 'oauth_secret')
                             }
-                            className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-amber-100"
+                            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-amber-100"
                           >
                             {copiedLabel === 'oauth_secret' ? (
                               <Check className="h-3 w-3" />
