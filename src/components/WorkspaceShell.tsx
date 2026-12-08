@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import {
   Bell,
   Check,
+  CheckSquare,
   ChevronRight,
   Clock,
   Copy,
@@ -230,6 +231,10 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [origin, setOrigin] = useState('https://your-workspace.vercel.app');
 
   const [shellError, setShellError] = useState<string | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedPageIds, setSelectedPageIds] = useState<Set<string>>(new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(240);
   const [drawerWidth, setDrawerWidth] = useState<number>(320);
 
@@ -669,6 +674,64 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     }
   };
 
+  const toggleSelectMode = () => {
+    setSelectMode((prev) => !prev);
+    setSelectedPageIds(new Set());
+    setConfirmBulkDelete(false);
+  };
+
+  const togglePageSelected = (pageId: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedPageIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(pageId)) next.delete(pageId);
+      else next.add(pageId);
+      return next;
+    });
+  };
+
+  const handleBulkDeletePages = async () => {
+    if (selectedPageIds.size === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    try {
+      const parentById = new Map(pages.map((p) => [p.id, p.parent_id]));
+      const targets = Array.from(selectedPageIds).filter((id) => {
+        const pid = parentById.get(id);
+        return !pid || !selectedPageIds.has(pid);
+      });
+
+      for (const id of targets) {
+        const res = await fetch(`/api/v1/pages/${id}`, { method: 'DELETE' });
+        if (!res.ok && res.status !== 404) {
+          throw new Error('Failed to delete selected page');
+        }
+      }
+
+      const freshPages = await loadPages();
+      await loadReminders();
+      setSelectMode(false);
+      setSelectedPageIds(new Set());
+      setConfirmBulkDelete(false);
+
+      const currentId = activePageIdRef.current;
+      if (currentId && !freshPages.some((p) => p.id === currentId && !p.archived)) {
+        const nextPage = freshPages.find((p) => !p.is_template && !p.archived) ?? freshPages[0] ?? null;
+        if (nextPage) {
+          selectPage(nextPage.id);
+        } else {
+          setActivePageId(null);
+          setActivePage(null);
+          setActiveBlocks([]);
+          setActivePageFiles([]);
+        }
+      }
+    } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to delete selected pages');
+    } finally {
+      setBulkDeleting(false);
+    }
+  };
+
   const handleDeletePage = async (pageId: string) => {
     try {
       const res = await fetch(`/api/v1/pages/${pageId}`, { method: 'DELETE' });
@@ -935,16 +998,26 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             <span className="inline-block w-5 shrink-0" />
           )}
 
+          {selectMode && (
+            <input
+              type="checkbox"
+              checked={selectedPageIds.has(node.page.id)}
+              onChange={() => togglePageSelected(node.page.id)}
+              aria-label={`Select ${node.page.title || 'Untitled'}`}
+              className="h-3.5 w-3.5 shrink-0 accent-[#2383E2]"
+            />
+          )}
+
           <button
             type="button"
-            onClick={() => selectPage(node.page.id)}
+            onClick={() => (selectMode ? togglePageSelected(node.page.id) : selectPage(node.page.id))}
             className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
           >
             <PageIcon icon={node.page.icon} isDatabase={node.page.is_database} size="xs" />
             <span className="truncate">{node.page.title || 'Untitled'}</span>
           </button>
 
-          {depth === 0 && !node.page.is_database && (
+          {!selectMode && depth === 0 && !node.page.is_database && (
             <button
               type="button"
               onClick={() => void handleCreatePage({ parentId: node.page.id })}
@@ -1139,15 +1212,99 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           <section>
             <div className="mb-1 flex items-center justify-between px-2">
               <span className="n-muted text-[11.5px] font-medium">Workspace</span>
-              <button
-                type="button"
-                onClick={() => void handleCreatePage()}
-                title="Add page"
-                className="btn-press n-muted n-hover rounded-[3px] p-0.5"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={toggleSelectMode}
+                  title={selectMode ? 'Exit select mode' : 'Select multiple pages'}
+                  aria-pressed={selectMode}
+                  aria-label="Toggle multi-select delete mode"
+                  className={`btn-press rounded-[3px] p-0.5 text-[11px] ${
+                    selectMode ? 'bg-[#2383E2] text-white' : 'n-muted n-hover'
+                  }`}
+                >
+                  <CheckSquare className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCreatePage()}
+                  title="Add page"
+                  className="btn-press n-muted n-hover rounded-[3px] p-0.5"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
+
+            {selectMode && (
+              <div className="n-border n-card-surface mb-2 space-y-1.5 rounded-[5px] border p-2 text-[11px]">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-medium">{selectedPageIds.size} selected</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const visibleIds: string[] = [];
+                        for (const node of pageTree) {
+                          visibleIds.push(node.page.id);
+                          if (expandedIds.has(node.page.id)) {
+                            for (const c of node.children) visibleIds.push(c.page.id);
+                          }
+                        }
+                        setSelectedPageIds(
+                          selectedPageIds.size === visibleIds.length ? new Set() : new Set(visibleIds)
+                        );
+                        setConfirmBulkDelete(false);
+                      }}
+                      className="n-muted n-hover rounded px-1.5 py-0.5 underline"
+                    >
+                      {selectedPageIds.size > 0 ? 'Toggle all' : 'All'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleSelectMode}
+                      className="n-muted n-hover rounded px-1 py-0.5"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+
+                {selectedPageIds.size > 0 && (
+                  <div className="flex items-center gap-1">
+                    {confirmBulkDelete ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={bulkDeleting}
+                          onClick={() => void handleBulkDeletePages()}
+                          className="btn-press flex-1 rounded bg-red-600 px-2 py-1 font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                        >
+                          {bulkDeleting ? 'Deleting…' : `Confirm (${selectedPageIds.size})`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={bulkDeleting}
+                          onClick={() => setConfirmBulkDelete(false)}
+                          className="n-border n-hover rounded border px-2 py-1"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBulkDelete(true)}
+                        className="btn-press flex w-full items-center justify-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-1 font-medium text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-400"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Delete selected ({selectedPageIds.size})</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {loadingInitial ? (
               <p className="n-muted px-2 py-2 text-xs">Loading pages…</p>
