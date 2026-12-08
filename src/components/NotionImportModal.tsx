@@ -48,6 +48,7 @@ async function uploadAttachmentViaSignedUrl(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      finalize: true,
       name,
       mime_type: mimeType,
       size_bytes: bytes.byteLength,
@@ -56,7 +57,14 @@ async function uploadAttachmentViaSignedUrl(
     }),
   });
   if (!finRes.ok) {
-    throw new Error(`Failed to finalize ${name}`);
+    let detail = '';
+    try {
+      const errData = (await finRes.json()) as { error?: string };
+      if (errData?.error) detail = `: ${errData.error}`;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(`Failed to finalize ${name}${detail}`);
   }
   const data = (await finRes.json()) as { file: FileRecord };
   return data.file;
@@ -186,7 +194,15 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             database_schema: db.schema,
           }),
         });
-        if (!dbRes.ok) throw new Error(`Failed to create database "${db.title}"`);
+        if (!dbRes.ok) {
+          const detail = await dbRes
+            .json()
+            .then((b: { error?: string }) => b?.error)
+            .catch(() => undefined);
+          throw new Error(
+            `Failed to create database "${db.title}"${detail ? `: ${detail}` : ` (HTTP ${dbRes.status})`}`
+          );
+        }
         const dbData = (await dbRes.json()) as { page: Page };
         if (!firstPageId) firstPageId = dbData.page.id;
 
