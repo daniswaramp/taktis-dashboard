@@ -48,6 +48,7 @@ async function uploadAttachmentViaSignedUrl(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      finalize: true,
       name,
       mime_type: mimeType,
       size_bytes: bytes.byteLength,
@@ -56,7 +57,14 @@ async function uploadAttachmentViaSignedUrl(
     }),
   });
   if (!finRes.ok) {
-    throw new Error(`Failed to finalize ${name}`);
+    let detail = '';
+    try {
+      const errData = (await finRes.json()) as { error?: string };
+      if (errData?.error) detail = `: ${errData.error}`;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(`Failed to finalize ${name}${detail}`);
   }
   const data = (await finRes.json()) as { file: FileRecord };
   return data.file;
