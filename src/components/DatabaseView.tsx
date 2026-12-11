@@ -53,16 +53,31 @@ interface DatabaseViewProps {
   onToggleFitToWidth?: (next: boolean) => void;
 }
 
-const NOTION_BADGE_MAP: Record<string, string> = {
-  neutral: 'bg-[#E3E2E0]/70 text-[#32302C] dark:bg-[#373737] dark:text-[#E3E2E0]',
-  blue: 'bg-[#D3E5EF] text-[#183347] dark:bg-[#1D3B54] dark:text-[#9DC3E6]',
-  amber: 'bg-[#FDECC8] text-[#402C1B] dark:bg-[#4A3B1C] dark:text-[#F2D591]',
-  emerald: 'bg-[#DBEDDB] text-[#1C3829] dark:bg-[#214232] dark:text-[#9FD9B7]',
-  rose: 'bg-[#FFE2DD] text-[#5D1715] dark:bg-[#4E2828] dark:text-[#F1A6A6]',
+// Option colors map onto the shared annotation palette (see globals.css).
+// Legacy names (neutral/amber/emerald/rose) are kept as aliases for stored data.
+const ANNOTATION_BADGE_MAP: Record<string, string> = {
+  default: 'bg-ann-gray-bg text-fg',
+  gray: 'bg-ann-gray-bg text-ann-gray',
+  brown: 'bg-ann-brown-bg text-ann-brown',
+  orange: 'bg-ann-orange-bg text-ann-orange',
+  yellow: 'bg-ann-yellow-bg text-ann-yellow',
+  green: 'bg-ann-green-bg text-ann-green',
+  blue: 'bg-ann-blue-bg text-ann-blue',
+  purple: 'bg-ann-purple-bg text-ann-purple',
+  pink: 'bg-ann-pink-bg text-ann-pink',
+  red: 'bg-ann-red-bg text-ann-red',
+};
+
+const LEGACY_BADGE_COLORS: Record<string, string> = {
+  neutral: 'gray',
+  amber: 'yellow',
+  emerald: 'green',
+  rose: 'red',
 };
 
 function getBadgeClass(color?: string): string {
-  return NOTION_BADGE_MAP[color ?? 'neutral'] ?? NOTION_BADGE_MAP.neutral;
+  const key = color ?? 'neutral';
+  return ANNOTATION_BADGE_MAP[LEGACY_BADGE_COLORS[key] ?? key] ?? ANNOTATION_BADGE_MAP.gray;
 }
 
 function PropertyIcon({ type }: { type: PropertyDefinition['type'] }) {
@@ -523,7 +538,7 @@ export function DatabaseView({
           type="date"
           value={strVal}
           onChange={(e) => void handlePatchProperty(item.id, { [prop.id]: e.target.value || null })}
-          className="n-border rounded-[3px] border bg-transparent px-1.5 py-0.5 text-[12px] outline-none focus:border-[#2383E2]"
+          className="n-border rounded-[3px] border bg-transparent px-1.5 py-0.5 text-[12px] outline-none focus:border-accent"
         />
       );
     }
@@ -534,7 +549,7 @@ export function DatabaseView({
           type="checkbox"
           checked={Boolean(val)}
           onChange={(e) => void handlePatchProperty(item.id, { [prop.id]: e.target.checked })}
-          className="h-3.5 w-3.5 accent-[#2383E2]"
+          className="h-3.5 w-3.5 accent-accent"
         />
       );
     }
@@ -549,7 +564,7 @@ export function DatabaseView({
             const raw = e.target.value.trim();
             void handlePatchProperty(item.id, { [prop.id]: raw === '' ? null : Number(raw) });
           }}
-          className="n-border w-20 rounded-[3px] border bg-transparent px-1.5 py-0.5 text-[12px] outline-none focus:border-[#2383E2]"
+          className="n-border w-20 rounded-[3px] border bg-transparent px-1.5 py-0.5 text-[12px] outline-none focus:border-accent"
         />
       );
     }
@@ -588,7 +603,7 @@ export function DatabaseView({
                 .filter(Boolean);
               void handlePatchProperty(item.id, { [prop.id]: next });
             }}
-            className={`n-border w-full rounded-[3px] border border-transparent bg-transparent px-1 py-0.5 text-[11.5px] outline-none hover:border-neutral-300 focus:border-[#2383E2] ${
+            className={`n-border w-full rounded-[3px] border border-transparent bg-transparent px-1 py-0.5 text-[11.5px] outline-none hover:border-line-strong focus:border-accent ${
               isFitWidth ? 'min-w-0' : 'min-w-[120px]'
             }`}
           />
@@ -633,7 +648,7 @@ export function DatabaseView({
             onBlur={(e) =>
               void handlePatchProperty(item.id, { [prop.id]: e.target.value.trim() || null })
             }
-            className={`w-full rounded-[3px] border border-transparent bg-transparent px-1 py-0.5 text-[12px] underline decoration-neutral-300 underline-offset-2 outline-none hover:border-neutral-300 focus:border-[#2383E2] ${
+            className={`w-full rounded-[3px] border border-transparent bg-transparent px-1 py-0.5 text-[12px] underline decoration-line-strong underline-offset-2 outline-none hover:border-line-strong focus:border-accent ${
               isFitWidth ? 'min-w-0' : 'min-w-[110px]'
             }`}
           />
@@ -643,7 +658,7 @@ export function DatabaseView({
               target="_blank"
               rel="noreferrer"
               title="Open URL"
-              className="n-muted hover:text-[#2383E2]"
+              className="n-muted hover:text-accent"
             >
               <ExternalLink className="h-3 w-3" />
             </a>
@@ -660,7 +675,7 @@ export function DatabaseView({
         onBlur={(e) =>
           void handlePatchProperty(item.id, { [prop.id]: e.target.value.trim() || null })
         }
-        className={`w-full rounded-[3px] border border-transparent bg-transparent px-1.5 py-0.5 text-[12px] outline-none hover:border-neutral-300 focus:border-[#2383E2] ${
+        className={`w-full rounded-[3px] border border-transparent bg-transparent px-1.5 py-0.5 text-[12px] outline-none hover:border-line-strong focus:border-accent ${
           isFitWidth ? 'min-w-0' : 'min-w-[140px]'
         }`}
       />
@@ -746,7 +761,7 @@ export function DatabaseView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter items..."
-              className="n-border w-36 rounded-[4px] border bg-transparent py-1 pl-7 pr-2 text-[12px] outline-none focus:border-[#2383E2]"
+              className="n-border w-36 rounded-[4px] border bg-transparent py-1 pl-7 pr-2 text-[12px] outline-none focus:border-accent"
             />
           </div>
           {selectProps.length > 1 && (viewType === 'kanban' || viewType === 'board' || viewType === 'chart') && (
@@ -800,7 +815,7 @@ export function DatabaseView({
             title="Fit database columns & panels to viewport width"
             className={`btn-press rounded-[4px] border px-2 py-1 text-[12px] font-medium transition-colors ${
               isFitWidth
-                ? 'border-[#2383E2] bg-[#2383E2] text-white'
+                ? 'border-accent bg-accent text-on-accent'
                 : 'n-border n-muted n-hover'
             }`}
           >
@@ -966,8 +981,8 @@ export function DatabaseView({
                   }}
                   className={`flex flex-col rounded-[6px] p-2 transition-colors duration-150 ${
                     isFitWidth ? 'min-w-0' : 'w-64 shrink-0'
-                  } ${viewType === 'kanban' ? 'n-border border bg-neutral-50/50 dark:bg-neutral-900/30' : ''} ${
-                    isDragOver ? 'ring-2 ring-[#2383E2]/50 bg-[#2383E2]/5' : ''
+                  } ${viewType === 'kanban' ? 'n-border border bg-sidebar/50' : ''} ${
+                    isDragOver ? 'ring-2 ring-accent/50 bg-accent/5' : ''
                   }`}
                 >
                   <div className="mb-2 flex items-center justify-between gap-2 px-1">
@@ -1012,7 +1027,7 @@ export function DatabaseView({
                             </div>
                             <div className="n-muted mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
                               {typeof prio === 'string' && prio && (
-                                <span className="rounded-[3px] bg-neutral-100 px-1.5 py-0.5 dark:bg-neutral-800">
+                                <span className="rounded-[3px] bg-hover px-1.5 py-0.5">
                                   {prio}
                                 </span>
                               )}
@@ -1069,7 +1084,7 @@ export function DatabaseView({
                   flashedId === item.id ? 'anim-flash' : ''
                 }`}
               >
-                <div className="n-border flex h-20 w-full items-center justify-center border-b bg-neutral-100/70 dark:bg-neutral-800/50">
+                <div className="n-border flex h-20 w-full items-center justify-center border-b bg-hover/70">
                   <PageIcon icon={item.icon} size="lg" />
                 </div>
                 <div className="flex flex-1 flex-col gap-2 p-3">
@@ -1087,7 +1102,7 @@ export function DatabaseView({
                       const v = (item.properties ?? {})[prop.id];
                       if (v === undefined || v === null || v === '') return null;
                       return (
-                        <span key={prop.id} className="n-muted truncate rounded bg-neutral-100 px-1.5 py-0.5 dark:bg-neutral-800">
+                        <span key={prop.id} className="n-muted truncate rounded bg-hover px-1.5 py-0.5">
                           {Array.isArray(v) ? v.join(', ') : String(v)}
                         </span>
                       );
@@ -1182,11 +1197,11 @@ export function DatabaseView({
                 </div>
                 <div className="n-border n-card-surface rounded-[6px] border p-3">
                   <p className="n-muted text-[11px] uppercase tracking-wider">Completed</p>
-                  <p className="mt-1 text-2xl font-bold text-emerald-600">{doneCount}</p>
+                  <p className="mt-1 text-2xl font-bold text-success">{doneCount}</p>
                 </div>
                 <div className="n-border n-card-surface rounded-[6px] border p-3">
                   <p className="n-muted text-[11px] uppercase tracking-wider">Scheduled</p>
-                  <p className="mt-1 text-2xl font-bold text-[#2383E2]">{datedCount}</p>
+                  <p className="mt-1 text-2xl font-bold text-accent">{datedCount}</p>
                 </div>
                 <div className="n-border n-card-surface rounded-[6px] border p-3">
                   <p className="n-muted text-[11px] uppercase tracking-wider">Completion</p>
@@ -1226,9 +1241,9 @@ export function DatabaseView({
                             {b.count} ({pct}%)
                           </span>
                         </div>
-                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-hover">
                           <div
-                            className="h-full rounded-full bg-[#2383E2] transition-[width] duration-300"
+                            className="h-full rounded-full bg-accent transition-[width] duration-300"
                             style={{ width: `${barPct}%` }}
                           />
                         </div>
@@ -1315,7 +1330,7 @@ export function DatabaseView({
                             <PageIcon icon={item.icon} size="xs" />
                             <span className="truncate">{item.title}</span>
                           </button>
-                          <div className="relative h-6 rounded bg-neutral-100/70 dark:bg-neutral-800/40">
+                          <div className="relative h-6 rounded bg-hover/70">
                             <button
                               type="button"
                               onClick={() => {
@@ -1449,7 +1464,7 @@ export function DatabaseView({
                   <div key={dateKey} className="n-border min-h-20 border-b border-r p-1.5">
                     <div className="n-muted mb-1 text-[11px]">
                       {isToday ? (
-                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-[#EB5757] font-medium text-white">
+                        <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-danger font-medium text-on-danger">
                           {day}
                         </span>
                       ) : (
@@ -1496,7 +1511,7 @@ export function DatabaseView({
             }
           }}
           placeholder="+ New item..."
-          className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-2.5 py-1 text-xs outline-none focus:border-[#2383E2]"
+          className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-2.5 py-1 text-xs outline-none focus:border-accent"
         />
         <button
           type="button"
@@ -1505,7 +1520,7 @@ export function DatabaseView({
               statusProp?.options?.[0] ? { [statusProp.id]: statusProp.options[0].id } : {}
             )
           }
-          className="btn-press rounded-[4px] bg-[#2383E2] px-3 py-1 text-xs font-medium text-white hover:bg-[#1B6EC2]"
+          className="btn-press rounded-[4px] bg-accent px-3 py-1 text-xs font-medium text-on-accent hover:bg-accent-hover"
         >
           New
         </button>
@@ -1546,7 +1561,7 @@ export function DatabaseView({
               window.addEventListener('mousemove', onMove);
               window.addEventListener('mouseup', onUp);
             }}
-            className="hidden md:block absolute left-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[#2383E2]/40 transition-colors"
+            className="hidden md:block absolute left-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/40 transition-colors"
           />
           <div className="n-border n-muted flex items-center justify-between border-b px-4 py-2.5 text-xs">
             <div className="flex items-center gap-1.5">

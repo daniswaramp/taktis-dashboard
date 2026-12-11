@@ -149,7 +149,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
   };
 
   return (
-    <div className="rounded-lg border border-neutral-200 bg-neutral-50/70 p-3">
+    <div className="rounded-lg border border-line bg-sidebar/70 p-3">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <input
           type="text"
@@ -157,19 +157,19 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
           onChange={(e) => handleBoardTitleChange(e.target.value)}
           placeholder="Board title"
           aria-label="Kanban board title"
-          className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-sm font-semibold text-neutral-900 outline-none focus:bg-white focus:ring-1 focus:ring-neutral-300"
+          className="min-w-0 flex-1 rounded bg-transparent px-1.5 py-0.5 text-sm font-semibold text-fg outline-none focus:bg-surface focus:ring-1 focus:ring-line-strong"
         />
         <button
           type="button"
           onClick={handleAddColumn}
-          className="rounded border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+          className="rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-hover"
         >
           + Add column
         </button>
       </div>
 
       {board.columns.length === 0 ? (
-        <div className="rounded border border-dashed border-neutral-200 bg-white py-6 text-center text-xs text-neutral-400">
+        <div className="rounded border border-dashed border-line bg-surface py-6 text-center text-xs text-fg-tertiary">
           No columns yet. Click &ldquo;+ Add column&rdquo; to start.
         </div>
       ) : (
@@ -188,7 +188,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                     setDraggedCard(null);
                   }
                 }}
-                className="flex w-64 shrink-0 flex-col rounded-md border border-neutral-200 bg-white p-2.5"
+                className="flex w-64 shrink-0 flex-col rounded-md border border-line bg-surface p-2.5"
               >
                 <div className="mb-2 flex items-center gap-1.5">
                   <input
@@ -196,9 +196,9 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                     value={col.title}
                     onChange={(e) => handleRenameColumn(col.id, e.target.value)}
                     aria-label="Column title"
-                    className="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs font-semibold uppercase tracking-wide text-neutral-700 outline-none focus:bg-neutral-50 focus:ring-1 focus:ring-neutral-300"
+                    className="min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 text-xs font-semibold uppercase tracking-wide text-fg outline-none focus:bg-sidebar focus:ring-1 focus:ring-line-strong"
                   />
-                  <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[11px] font-medium text-neutral-500">
+                  <span className="rounded bg-hover px-1.5 py-0.5 text-[11px] font-medium text-fg-secondary">
                     {col.cards.length}
                   </span>
                   <button
@@ -206,7 +206,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                     onClick={() => handleDeleteColumn(col.id)}
                     title="Delete column"
                     aria-label="Delete column"
-                    className="rounded px-1 text-xs text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700"
+                    className="rounded px-1 text-xs text-fg-tertiary hover:bg-hover hover:text-fg"
                   >
                     ×
                   </button>
@@ -220,7 +220,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                         key={card.id}
                         draggable={!isEditing}
                         onDragStart={() => setDraggedCard({ fromColId: col.id, cardId: card.id })}
-                        className="rounded border border-neutral-200 bg-neutral-50/50 p-2 text-xs"
+                        className="rounded border border-line bg-sidebar/50 p-2 text-xs"
                       >
                         {isEditing ? (
                           <div className="space-y-1.5">
@@ -231,7 +231,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                                 handleUpdateCard(col.id, card.id, { title: e.target.value })
                               }
                               placeholder="Card title"
-                              className="w-full rounded border border-neutral-200 bg-white px-2 py-1 text-xs font-medium text-neutral-900 outline-none focus:border-neutral-400"
+                              className="w-full rounded border border-line bg-surface px-2 py-1 text-xs font-medium text-fg outline-none focus:border-fg-tertiary"
                             />
                             <textarea
                               value={card.description ?? ''}
@@ -240,10 +240,10 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                               }
                               placeholder="Description (optional)"
                               rows={2}
-                              className="w-full resize-y rounded border border-neutral-200 bg-white px-2 py-1 text-xs text-neutral-700 outline-none focus:border-neutral-400"
+                              className="w-full resize-y rounded border border-line bg-surface px-2 py-1 text-xs text-fg outline-none focus:border-fg-tertiary"
                             />
                             <div className="flex items-center gap-1.5">
-                              <label className="text-[11px] text-neutral-500">Due:</label>
+                              <label className="text-[11px] text-fg-secondary">Due:</label>
                               <input
                                 type="date"
                                 value={card.due_date ? card.due_date.slice(0, 10) : ''}
@@ -252,11 +252,11 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                                     due_date: e.target.value || null,
                                   })
                                 }
-                                className="flex-1 rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] text-neutral-700 outline-none focus:border-neutral-400"
+                                className="flex-1 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] text-fg outline-none focus:border-fg-tertiary"
                               />
                             </div>
                             <div className="flex items-center gap-1.5">
-                              <label className="text-[11px] text-neutral-500">Tags:</label>
+                              <label className="text-[11px] text-fg-secondary">Tags:</label>
                               <input
                                 type="text"
                                 value={(card.tags ?? []).join(', ')}
@@ -269,14 +269,14 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                                   })
                                 }
                                 placeholder="tag1, tag2"
-                                className="flex-1 rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] text-neutral-700 outline-none focus:border-neutral-400"
+                                className="flex-1 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] text-fg outline-none focus:border-fg-tertiary"
                               />
                             </div>
                             <div className="flex justify-end">
                               <button
                                 type="button"
                                 onClick={() => setEditingCardId(null)}
-                                className="rounded bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-neutral-800"
+                                className="rounded bg-fg px-2 py-0.5 text-[11px] font-medium text-bg hover:bg-fg/90"
                               >
                                 Done
                               </button>
@@ -288,7 +288,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                               <button
                                 type="button"
                                 onClick={() => setEditingCardId(card.id)}
-                                className="text-left font-medium text-neutral-900 hover:underline"
+                                className="text-left font-medium text-fg hover:underline"
                               >
                                 {card.title || 'Untitled card'}
                               </button>
@@ -297,18 +297,18 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                                 onClick={() => handleDeleteCard(col.id, card.id)}
                                 title="Delete card"
                                 aria-label="Delete card"
-                                className="shrink-0 px-1 text-neutral-400 hover:text-neutral-700"
+                                className="shrink-0 px-1 text-fg-tertiary hover:text-fg"
                               >
                                 ×
                               </button>
                             </div>
                             {card.description && (
-                              <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-[11px] text-neutral-500">
+                              <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-[11px] text-fg-secondary">
                                 {card.description}
                               </p>
                             )}
                             {card.due_date && (
-                              <p className="mt-1 text-[11px] text-neutral-500">
+                              <p className="mt-1 text-[11px] text-fg-secondary">
                                 Due {card.due_date.slice(0, 10)}
                               </p>
                             )}
@@ -317,7 +317,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                                 {card.tags.map((tag, idx) => (
                                   <span
                                     key={`${tag}-${idx}`}
-                                    className="rounded bg-neutral-200/70 px-1.5 py-0.5 text-[10px] text-neutral-700"
+                                    className="rounded bg-active/70 px-1.5 py-0.5 text-[10px] text-fg"
                                   >
                                     {tag}
                                   </span>
@@ -327,7 +327,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                           </div>
                         )}
 
-                        <div className="mt-2 flex items-center justify-between gap-1 border-t border-neutral-200/70 pt-1.5">
+                        <div className="mt-2 flex items-center justify-between gap-1 border-t border-line/70 pt-1.5">
                           <div className="flex items-center gap-1">
                             <button
                               type="button"
@@ -335,7 +335,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                               onClick={() => prevCol && handleMoveCard(col.id, prevCol.id, card.id)}
                               title="Move left"
                               aria-label="Move card left"
-                              className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-neutral-100 disabled:opacity-30"
+                              className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] text-fg-secondary hover:bg-hover disabled:opacity-30"
                             >
                               ←
                             </button>
@@ -345,7 +345,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                               onClick={() => nextCol && handleMoveCard(col.id, nextCol.id, card.id)}
                               title="Move right"
                               aria-label="Move card right"
-                              className="rounded border border-neutral-200 bg-white px-1.5 py-0.5 text-[11px] text-neutral-600 hover:bg-neutral-100 disabled:opacity-30"
+                              className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] text-fg-secondary hover:bg-hover disabled:opacity-30"
                             >
                               →
                             </button>
@@ -355,7 +355,7 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                             aria-label="Move card to column"
                             value={col.id}
                             onChange={(e) => handleMoveCard(col.id, e.target.value, card.id)}
-                            className="max-w-[7.5rem] rounded border border-neutral-200 bg-white px-1 py-0.5 text-[11px] text-neutral-600 outline-none"
+                            className="max-w-[7.5rem] rounded border border-line bg-surface px-1 py-0.5 text-[11px] text-fg-secondary outline-none"
                           >
                             {board.columns.map((target) => (
                               <option key={target.id} value={target.id}>
@@ -383,12 +383,12 @@ export function KanbanBlock({ content, onChange }: KanbanBlockProps) {
                       }
                     }}
                     placeholder="+ Add card..."
-                    className="min-w-0 flex-1 rounded border border-neutral-200 bg-neutral-50 px-2 py-1 text-xs text-neutral-800 outline-none focus:border-neutral-400 focus:bg-white"
+                    className="min-w-0 flex-1 rounded border border-line bg-sidebar px-2 py-1 text-xs text-fg outline-none focus:border-fg-tertiary focus:bg-surface"
                   />
                   <button
                     type="button"
                     onClick={() => handleAddCard(col.id)}
-                    className="rounded border border-neutral-200 bg-white px-2 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-100"
+                    className="rounded border border-line bg-surface px-2 py-1 text-xs font-medium text-fg hover:bg-hover"
                   >
                     Add
                   </button>

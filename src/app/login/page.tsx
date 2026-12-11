@@ -49,18 +49,18 @@ function LoginForm() {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
-      <div className="w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-7 shadow-sm">
+    <main className="flex min-h-screen items-center justify-center bg-sidebar p-6">
+      <div className="w-full max-w-sm rounded-xl border border-line bg-surface p-7 shadow-sm">
         <div className="mb-6">
           <img
             src="/taktis-logo.svg"
             alt="Taktis"
-            className="h-9 w-auto"
+            className="h-9 w-auto dark:hue-rotate-180 dark:invert"
           />
-          <p className="mt-3 text-xs font-semibold uppercase tracking-wider text-neutral-400">
+          <p className="mt-3 text-xs font-semibold uppercase tracking-wider text-fg-tertiary">
             Private Workspace
           </p>
-          <p className="mt-1 text-xs text-neutral-500">
+          <p className="mt-1 text-xs text-fg-secondary">
             Sign in with your allowlisted account.
           </p>
         </div>
@@ -69,7 +69,7 @@ function LoginForm() {
           <div>
             <label
               htmlFor="email"
-              className="mb-1 block text-xs font-medium text-neutral-700"
+              className="mb-1 block text-xs font-medium text-fg"
             >
               Email
             </label>
@@ -81,14 +81,14 @@ function LoginForm() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 outline-none placeholder:text-neutral-400 focus:border-neutral-400"
+              className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-fg outline-none placeholder:text-fg-tertiary focus:border-fg-tertiary"
             />
           </div>
 
           <div>
             <label
               htmlFor="password"
-              className="mb-1 block text-xs font-medium text-neutral-700"
+              className="mb-1 block text-xs font-medium text-fg"
             >
               Password
             </label>
@@ -100,12 +100,12 @@ function LoginForm() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full rounded-lg border border-neutral-200 bg-white px-3 py-2 text-sm text-neutral-900 outline-none placeholder:text-neutral-400 focus:border-neutral-400"
+              className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-fg outline-none placeholder:text-fg-tertiary focus:border-fg-tertiary"
             />
           </div>
 
           {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <div className="rounded-lg border border-danger/30 bg-danger-subtle px-3 py-2 text-xs text-danger-fg">
               {error}
             </div>
           )}
@@ -113,7 +113,7 @@ function LoginForm() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-50"
+            className="w-full rounded-lg bg-fg px-4 py-2 text-sm font-medium text-bg transition-colors hover:bg-fg/90 disabled:opacity-50"
           >
             {loading ? 'Signing in…' : 'Sign in'}
           </button>
@@ -127,8 +127,8 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <main className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
-          <div className="text-xs text-neutral-500">Loading sign in…</div>
+        <main className="flex min-h-screen items-center justify-center bg-sidebar p-6">
+          <div className="text-xs text-fg-secondary">Loading sign in…</div>
         </main>
       }
     >

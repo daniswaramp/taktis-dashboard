@@ -1,38 +1,232 @@
 @import "tailwindcss";
 
+/* Dark mode is class-based: the theme toggle adds `dark` to <html> (and <body>).
+   Tailwind's `dark:` variant follows the same class instead of the OS setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ------------------------------------------------------------------
+   Design tokens. Light values live on :root, dark overrides on html.dark
+   (body.dark is kept working for the legacy toggle that sets both).
+   ------------------------------------------------------------------ */
 :root {
-  --n-bg: #ffffff;
-  --n-sidebar: #f7f7f5;
-  --n-text: #37352f;
-  --n-muted: #787774;
-  --n-border: #e9e9e7;
-  --n-hover: rgba(55, 53, 47, 0.06);
-  --n-active: rgba(55, 53, 47, 0.08);
-  --n-blue: #2383e2;
-  --n-card: #ffffff;
-  --n-card-shadow: 0 1px 2px rgba(15, 15, 15, 0.08), 0 0 0 1px rgba(15, 15, 15, 0.06);
+  color-scheme: light;
+
+  --bg: #ffffff;
+  --bg-sidebar: #f7f7f5;
+  --surface: #ffffff;
+  --text: #37352f;
+  --text-secondary: #787774;
+  --text-tertiary: rgba(55, 53, 47, 0.45);
+  --border: rgba(55, 53, 47, 0.09);
+  --border-strong: rgba(55, 53, 47, 0.16);
+  --hover: rgba(55, 53, 47, 0.06);
+  --active: rgba(55, 53, 47, 0.08);
+  --accent: #2383e2;
+  --accent-hover: #1b6ec2;
+  --on-accent: #ffffff;
+  --selection: rgba(35, 131, 226, 0.28);
+  --brand: #0c2c49;
+  --on-brand: #ffffff;
+  --scrim: #000000;
+
+  --danger: #eb5757;
+  --danger-fg: #b42318;
+  --danger-bg: #fdecea;
+  --on-danger: #ffffff;
+  --success: #1f7a4d;
+  --success-bg: #e6f4ec;
+  --warning: #7a5200;
+  --warning-bg: #fbf3db;
+  --warning-border: rgba(160, 110, 0, 0.35);
+
+  /* Code surfaces stay dark in both themes. */
+  --code-bg: #202020;
+  --code-fg: #ececea;
+  --code-muted: #9b9b9b;
+  --code-border: #373736;
+  --code-field: #2e2e2d;
+
+  --shadow-card: 0 1px 2px rgba(15, 15, 15, 0.08), 0 0 0 1px rgba(15, 15, 15, 0.06);
+  --shadow-card-hover: 0 6px 14px rgba(15, 15, 15, 0.1), 0 0 0 1px rgba(15, 15, 15, 0.08);
+
+  /* Annotation palette: text + background per color (light). */
+  --color-text-default: var(--text);
+  --color-bg-default: transparent;
+  --color-text-gray: #66645f;
+  --color-bg-gray: #edecea;
+  --color-text-brown: #84553a;
+  --color-bg-brown: #eee0da;
+  --color-text-orange: #9e4e0a;
+  --color-bg-orange: #fadec9;
+  --color-text-yellow: #7f5d00;
+  --color-bg-yellow: #fbf3db;
+  --color-text-green: #2a7049;
+  --color-bg-green: #ddedea;
+  --color-text-blue: #25609a;
+  --color-bg-blue: #d3e5ef;
+  --color-text-purple: #6d49a8;
+  --color-bg-purple: #e8deee;
+  --color-text-pink: #a5336f;
+  --color-bg-pink: #f5e0e9;
+  --color-text-red: #b52e25;
+  --color-bg-red: #ffe2dd;
+
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
-html.dark body,
+html.dark,
 body.dark {
-  --n-bg: #191919;
-  --n-sidebar: #202020;
-  --n-text: rgba(255, 255, 255, 0.86);
-  --n-muted: #9b9a97;
-  --n-border: #2f2f2f;
-  --n-hover: rgba(255, 255, 255, 0.055);
-  --n-active: rgba(255, 255, 255, 0.08);
-  --n-card: #252525;
-  --n-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.07);
-  background-color: var(--n-bg);
-  color: var(--n-text);
+  color-scheme: dark;
+
+  --bg: #191919;
+  --bg-sidebar: #202020;
+  --surface: #252525;
+  --text: rgba(255, 255, 255, 0.81);
+  --text-secondary: #9b9b9b;
+  --text-tertiary: rgba(255, 255, 255, 0.28);
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --hover: rgba(255, 255, 255, 0.055);
+  --active: rgba(255, 255, 255, 0.08);
+  --accent: #2383e2;
+  --accent-hover: #3a92ec;
+  --on-accent: #ffffff;
+  --selection: rgba(35, 131, 226, 0.35);
+  --brand: #ffffff;
+  --on-brand: #0c2c49;
+
+  --danger: #ff7369;
+  --danger-fg: #ff9a90;
+  --danger-bg: rgba(255, 115, 105, 0.14);
+  --on-danger: #191919;
+  --success: #6dbe96;
+  --success-bg: rgba(109, 190, 150, 0.14);
+  --warning: #e3b341;
+  --warning-bg: rgba(227, 179, 65, 0.12);
+  --warning-border: rgba(227, 179, 65, 0.3);
+
+  --code-bg: #242424;
+  --code-border: #3a3a39;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --shadow-card-hover: 0 6px 16px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.12);
+
+  --color-text-gray: #a3a19d;
+  --color-bg-gray: #2f2f2e;
+  --color-text-brown: #c49b7e;
+  --color-bg-brown: #3a2e27;
+  --color-text-orange: #e8985a;
+  --color-bg-orange: #43301f;
+  --color-text-yellow: #d9b24c;
+  --color-bg-yellow: #41361b;
+  --color-text-green: #6dbe96;
+  --color-bg-green: #1f3a30;
+  --color-text-blue: #6baee6;
+  --color-bg-blue: #1e3a52;
+  --color-text-purple: #b596e0;
+  --color-bg-purple: #352a46;
+  --color-text-pink: #e582b2;
+  --color-bg-pink: #472637;
+  --color-text-red: #f0857a;
+  --color-bg-red: #4a2826;
+}
+
+/* Legacy --n-* aliases (kept so older helpers keep working). Declared on body
+   too so a `body.dark` override of the source tokens is picked up. */
+:root,
+body {
+  --n-bg: var(--bg);
+  --n-sidebar: var(--bg-sidebar);
+  --n-text: var(--text);
+  --n-muted: var(--text-secondary);
+  --n-border: var(--border);
+  --n-hover: var(--hover);
+  --n-active: var(--active);
+  --n-blue: var(--accent);
+  --n-card: var(--surface);
+  --n-card-shadow: var(--shadow-card);
+}
+
+/* Expose tokens as Tailwind utilities (bg-bg, text-fg, border-line, ...). */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-sidebar: var(--bg-sidebar);
+  --color-surface: var(--surface);
+  --color-fg: var(--text);
+  --color-fg-secondary: var(--text-secondary);
+  --color-fg-tertiary: var(--text-tertiary);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-on-accent: var(--on-accent);
+  --color-selection: var(--selection);
+  --color-brand: var(--brand);
+  --color-on-brand: var(--on-brand);
+  --color-scrim: var(--scrim);
+  --color-paper: #ffffff; /* content that assumes a white page (HTML/PDF previews) */
+  --color-danger: var(--danger);
+  --color-danger-fg: var(--danger-fg);
+  --color-danger-subtle: var(--danger-bg);
+  --color-on-danger: var(--on-danger);
+  --color-success: var(--success);
+  --color-success-subtle: var(--success-bg);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-bg);
+  --color-warning-line: var(--warning-border);
+  --color-code: var(--code-bg);
+  --color-code-fg: var(--code-fg);
+  --color-code-muted: var(--code-muted);
+  --color-code-line: var(--code-border);
+  --color-code-field: var(--code-field);
+
+  /* Annotation palette utilities: text-ann-red, bg-ann-red-bg, ... */
+  --color-ann-default: var(--color-text-default);
+  --color-ann-default-bg: var(--color-bg-default);
+  --color-ann-gray: var(--color-text-gray);
+  --color-ann-gray-bg: var(--color-bg-gray);
+  --color-ann-brown: var(--color-text-brown);
+  --color-ann-brown-bg: var(--color-bg-brown);
+  --color-ann-orange: var(--color-text-orange);
+  --color-ann-orange-bg: var(--color-bg-orange);
+  --color-ann-yellow: var(--color-text-yellow);
+  --color-ann-yellow-bg: var(--color-bg-yellow);
+  --color-ann-green: var(--color-text-green);
+  --color-ann-green-bg: var(--color-bg-green);
+  --color-ann-blue: var(--color-text-blue);
+  --color-ann-blue-bg: var(--color-bg-blue);
+  --color-ann-purple: var(--color-text-purple);
+  --color-ann-purple-bg: var(--color-bg-purple);
+  --color-ann-pink: var(--color-text-pink);
+  --color-ann-pink-bg: var(--color-bg-pink);
+  --color-ann-red: var(--color-text-red);
+  --color-ann-red-bg: var(--color-bg-red);
+
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-serif: ui-serif, Georgia, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  /* Tailwind v4 defaults borders to currentColor; use the themed hairline instead. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border);
+  }
+}
+
+::selection {
+  background-color: var(--selection);
 }
 
 body {
-  background-color: var(--n-bg);
-  color: var(--n-text);
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
   transition: background-color 200ms ease, color 200ms ease;
 }
 
@@ -81,11 +275,7 @@ body {
 @media (hover: hover) and (pointer: fine) {
   .n-card-wrap:hover .n-card-surface {
     transform: translateY(-2px);
-    box-shadow: 0 6px 14px rgba(15, 15, 15, 0.1), 0 0 0 1px rgba(15, 15, 15, 0.08);
-  }
-  html.dark .n-card-wrap:hover .n-card-surface,
-  body.dark .n-card-wrap:hover .n-card-surface {
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.12);
+    box-shadow: var(--shadow-card-hover);
   }
 }
 .n-card-wrap:active .n-card-surface {
@@ -156,7 +346,7 @@ tr:focus-within .row-open-pill {
   to { opacity: 1; }
 }
 @keyframes rowHighlight {
-  0% { background-color: rgba(35, 131, 226, 0.2); }
+  0% { background-color: color-mix(in srgb, var(--accent) 20%, transparent); }
   100% { background-color: transparent; }
 }
 

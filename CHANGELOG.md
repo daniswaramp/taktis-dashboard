@@ -4,6 +4,24 @@ All notable changes to **Taktis Second Brain Workspace** are documented in this 
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **Semantic design tokens:** `src/app/globals.css` now defines a single token set (`--bg`, `--bg-sidebar`, `--surface`, `--text`, `--text-secondary`, `--text-tertiary`, `--border`, `--hover`, `--accent`, `--selection`, `--danger`, `--brand`, plus success/warning/code tokens) with light values on `:root` and dark overrides on `html.dark` (`body.dark` still works).
+- **Annotation color palette:** 10 named colors (default, gray, brown, orange, yellow, green, blue, purple, pink, red), each with a text and background variable for light and dark (`--color-text-red`, `--color-bg-red`, ...), exposed as Tailwind utilities (`text-ann-red`, `bg-ann-red-bg`). All text/background pairs meet 4.5:1 contrast.
+- **Tailwind utilities for tokens:** `bg-bg`, `bg-sidebar`, `bg-surface`, `text-fg`, `text-fg-secondary`, `text-fg-tertiary`, `border-line`, `bg-hover`, `bg-accent`, `text-danger-fg`, `bg-danger-subtle`, `bg-code`, and more, via `@theme inline`. Default font stacks for sans, serif and mono.
+- **Design token enforcement test:** `tests/design-tokens.test.ts` fails on raw Tailwind palette classes (`text-neutral-500`, `bg-red-50`, ...) and arbitrary hex colors (`bg-[#2383E2]`) in `src/components` and `src/app`.
+
+### Changed
+- Replaced hardcoded palette classes and hex literals across the workspace shell, page editor, kanban block, database views, file block, import modal, icon picker, markdown renderer, and the login, OAuth and error screens with token utilities. No layout or behavior changes.
+- Database select/status option badges now use the annotation palette; legacy option colors (`neutral`, `amber`, `emerald`, `rose`) are aliased to gray, yellow, green and red.
+- Legacy `--n-*` variables and `.n-*` helper classes are now aliases of the new tokens.
+- `::selection` uses `--selection`; default border color follows `--border` instead of `currentColor`.
+
+### Fixed
+- **Dark mode:** added `@custom-variant dark (&:where(.dark, .dark *))` so Tailwind's `dark:` variant follows the `dark` class on `<html>` instead of the OS `prefers-color-scheme`. The page editor, kanban block, modals and forms previously rendered light colors on a dark page.
+- The Taktis logo stays legible in dark mode.
+
 ## [1.1.0] - 2026-12-08
 
 ### Added

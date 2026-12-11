@@ -516,13 +516,13 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
       role="dialog"
       aria-modal="true"
       aria-label="Import from Notion"
-      className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-scrim/40 p-4"
     >
       <div className="anim-modal-in n-surface n-border w-full max-w-lg rounded-xl border p-5 shadow-xl">
-        <div className="flex items-center justify-between border-b border-neutral-100 pb-3">
+        <div className="flex items-center justify-between border-b border-line pb-3">
           <div>
-            <h2 className="text-base font-semibold text-neutral-900">Import Notion (.zip) or CSV (.csv)</h2>
-            <p className="text-xs text-neutral-500">
+            <h2 className="text-base font-semibold text-fg">Import Notion (.zip) or CSV (.csv)</h2>
+            <p className="text-xs text-fg-secondary">
               Upload a Notion <strong>Markdown &amp; CSV</strong> .zip export or a standalone <strong>.csv</strong> file to create a database.
             </p>
           </div>
@@ -537,11 +537,11 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
         </div>
 
         <div className="mt-4 space-y-4">
-          <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-neutral-200 bg-neutral-50 p-6 text-center hover:border-neutral-300 hover:bg-neutral-100/60">
-            <span className="text-sm font-medium text-neutral-800">
+          <label className="flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-line bg-sidebar p-6 text-center hover:border-line-strong hover:bg-hover/60">
+            <span className="text-sm font-medium text-fg">
               {fileName || 'Choose Notion .zip or .csv file'}
             </span>
-            <span className="mt-1 text-xs text-neutral-500">
+            <span className="mt-1 text-xs text-fg-secondary">
               Parsed locally in your browser — supports large Notion exports &amp; standalone CSV tables
             </span>
             <input
@@ -554,8 +554,8 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
           </label>
 
           {plan && (
-            <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-700">
-              <p className="font-semibold text-neutral-900">Ready to import:</p>
+            <div className="rounded-lg border border-line bg-sidebar p-3 text-xs text-fg">
+              <p className="font-semibold text-fg">Ready to import:</p>
               <ul className="mt-1.5 space-y-1">
                 <li>
                   • <strong>{plan.databases.length}</strong> database(s) (
@@ -572,8 +572,8 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
           )}
 
           {archives.length > 0 && (
-            <div className="rounded-lg border border-neutral-200 p-3 text-xs">
-              <p className="mb-2 font-semibold text-neutral-800">
+            <div className="rounded-lg border border-line p-3 text-xs">
+              <p className="mb-2 font-semibold text-fg">
                 Saved Import Files ({archives.length}) — reload anytime without re-uploading
               </p>
               <div className="max-h-36 space-y-1.5 overflow-y-auto">
@@ -582,13 +582,13 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
                     key={arch.id}
                     className={`flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 ${
                       activeArchiveId === arch.id
-                        ? 'border-[#2383E2] bg-[#2383E2]/5'
-                        : 'border-neutral-100 bg-neutral-50/70'
+                        ? 'border-accent bg-accent/5'
+                        : 'border-line bg-sidebar/70'
                     }`}
                   >
                     <div className="min-w-0">
-                      <p className="truncate font-medium text-neutral-800">{arch.file_name}</p>
-                      <p className="text-[10.5px] text-neutral-500">
+                      <p className="truncate font-medium text-fg">{arch.file_name}</p>
+                      <p className="text-[10.5px] text-fg-secondary">
                         {formatArchiveBytes(arch.size_bytes)} · {arch.status}
                       </p>
                     </div>
@@ -597,7 +597,7 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
                         type="button"
                         disabled={importing}
                         onClick={() => void handleLoadSavedArchive(arch)}
-                        className="btn-press rounded border border-neutral-200 bg-white px-2 py-0.5 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 disabled:opacity-50"
+                        className="btn-press rounded border border-line bg-surface px-2 py-0.5 text-[11px] font-medium text-fg hover:bg-hover disabled:opacity-50"
                       >
                         Load
                       </button>
@@ -605,7 +605,7 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
                         type="button"
                         disabled={importing}
                         onClick={() => void handleDeleteArchive(arch.id)}
-                        className="btn-press rounded border border-red-200 px-1.5 py-0.5 text-[11px] text-red-600 hover:bg-red-50 disabled:opacity-50"
+                        className="btn-press rounded border border-danger/30 px-1.5 py-0.5 text-[11px] text-danger-fg hover:bg-danger-subtle disabled:opacity-50"
                       >
                         ×
                       </button>
@@ -616,21 +616,21 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             </div>
           )}
           {loadingArchives && archives.length === 0 && (
-            <p className="text-[11px] text-neutral-400">Checking saved import archives...</p>
+            <p className="text-[11px] text-fg-tertiary">Checking saved import archives...</p>
           )}
 
           {progress && (
-            <p className="text-xs font-medium text-neutral-600">{progress}</p>
+            <p className="text-xs font-medium text-fg-secondary">{progress}</p>
           )}
 
           {error && (
-            <p className="rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <p className="rounded border border-danger/30 bg-danger-subtle px-3 py-2 text-xs text-danger-fg">
               {error}
             </p>
           )}
         </div>
 
-        <div className="mt-5 flex justify-end gap-2 border-t border-neutral-100 pt-3">
+        <div className="mt-5 flex justify-end gap-2 border-t border-line pt-3">
           <button
             type="button"
             onClick={onClose}
@@ -643,7 +643,7 @@ export function NotionImportModal({ open, onClose, onImported }: NotionImportMod
             type="button"
             onClick={() => void handleImport()}
             disabled={!plan || importing}
-            className="btn-press rounded-lg bg-[#2383E2] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
+            className="btn-press rounded-lg bg-accent px-4 py-1.5 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
           >
             {importing ? 'Importing...' : 'Start Import'}
           </button>

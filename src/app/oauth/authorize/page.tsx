@@ -61,35 +61,35 @@ function OAuthAuthorizeContent() {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-neutral-50 p-4">
-      <div className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-6 shadow-sm">
-        <p className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+    <main className="flex min-h-screen items-center justify-center bg-sidebar p-4">
+      <div className="w-full max-w-md rounded-xl border border-line bg-surface p-6 shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-wider text-fg-tertiary">
           TAKTIS Workspace · MCP OAuth
         </p>
-        <h1 className="mt-1 text-lg font-semibold text-neutral-900">
+        <h1 className="mt-1 text-lg font-semibold text-fg">
           Authorize AI Agent Access
         </h1>
-        <p className="mt-2 text-sm text-neutral-600">
+        <p className="mt-2 text-sm text-fg-secondary">
           An external MCP client is requesting access to your workspace pages, databases, and files.
         </p>
 
-        <dl className="mt-4 space-y-2 rounded-lg border border-neutral-100 bg-neutral-50 p-3 text-xs">
+        <dl className="mt-4 space-y-2 rounded-lg border border-line bg-sidebar p-3 text-xs">
           <div className="flex justify-between gap-2">
-            <dt className="font-medium text-neutral-500">Client ID</dt>
-            <dd className="truncate font-mono text-neutral-800">{clientId || 'Missing'}</dd>
+            <dt className="font-medium text-fg-secondary">Client ID</dt>
+            <dd className="truncate font-mono text-fg">{clientId || 'Missing'}</dd>
           </div>
           <div className="flex justify-between gap-2">
-            <dt className="font-medium text-neutral-500">Scope</dt>
-            <dd className="font-mono text-neutral-800">{scope}</dd>
+            <dt className="font-medium text-fg-secondary">Scope</dt>
+            <dd className="font-mono text-fg">{scope}</dd>
           </div>
           <div className="flex justify-between gap-2">
-            <dt className="font-medium text-neutral-500">Redirect URI</dt>
-            <dd className="truncate font-mono text-neutral-800">{redirectUri || 'Missing'}</dd>
+            <dt className="font-medium text-fg-secondary">Redirect URI</dt>
+            <dd className="truncate font-mono text-fg">{redirectUri || 'Missing'}</dd>
           </div>
         </dl>
 
         {error && (
-          <p className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <p className="mt-3 rounded border border-danger/30 bg-danger-subtle px-3 py-2 text-xs text-danger-fg">
             {error}
           </p>
         )}
@@ -99,7 +99,7 @@ function OAuthAuthorizeContent() {
             type="button"
             onClick={handleDeny}
             disabled={submitting}
-            className="rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm font-medium text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+            className="rounded-lg border border-line bg-surface px-4 py-2 text-sm font-medium text-fg hover:bg-sidebar disabled:opacity-50"
           >
             Deny
           </button>
@@ -107,7 +107,7 @@ function OAuthAuthorizeContent() {
             type="button"
             onClick={handleApprove}
             disabled={submitting || !clientId || !redirectUri}
-            className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800 disabled:opacity-50"
+            className="rounded-lg bg-fg px-4 py-2 text-sm font-medium text-bg hover:bg-fg/90 disabled:opacity-50"
           >
             {submitting ? 'Authorizing...' : 'Approve Access'}
           </button>
@@ -119,7 +119,7 @@ function OAuthAuthorizeContent() {
 
 export default function OAuthAuthorizePage() {
   return (
-    <Suspense fallback={<div className="p-8 text-center text-sm text-neutral-500">Loading...</div>}>
+    <Suspense fallback={<div className="p-8 text-center text-sm text-fg-secondary">Loading...</div>}>
       <OAuthAuthorizeContent />
     </Suspense>
   );

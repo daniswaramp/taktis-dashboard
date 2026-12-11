@@ -148,8 +148,8 @@ export function PageIconPicker({
         aria-label={title}
         className={
           size === 'lg'
-            ? 'btn-press n-border n-hover flex h-11 w-11 items-center justify-center rounded-lg border bg-neutral-50/70 transition-colors dark:bg-neutral-800/40'
-            : 'btn-press n-border n-hover flex h-7 w-7 items-center justify-center rounded-[5px] border bg-white/80 dark:bg-neutral-800/60'
+            ? 'btn-press n-border n-hover flex h-11 w-11 items-center justify-center rounded-lg border bg-sidebar/70 transition-colors'
+            : 'btn-press n-border n-hover flex h-7 w-7 items-center justify-center rounded-[5px] border bg-surface/80'
         }
       >
         <PageIcon icon={icon} isDatabase={isDatabase} size={size === 'lg' ? 'lg' : 'sm'} />
@@ -198,7 +198,7 @@ export function PageIconPicker({
                   setOpen(false);
                 }}
                 className={`n-hover flex h-7 w-7 items-center justify-center rounded-[4px] text-base ${
-                  icon === emoji ? 'ring-1 ring-[#2383E2] bg-[#2383E2]/10' : ''
+                  icon === emoji ? 'ring-1 ring-accent bg-accent/10' : ''
                 }`}
               >
                 {emoji}
@@ -223,7 +223,7 @@ export function PageIconPicker({
                 }}
                 placeholder="Paste any emoji…"
                 maxLength={12}
-                className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-2 py-1 text-xs outline-none focus:border-[#2383E2]"
+                className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-2 py-1 text-xs outline-none focus:border-accent"
               />
               <button
                 type="button"
@@ -260,17 +260,17 @@ export function PageIconPicker({
                   }
                 }}
                 placeholder="e.g. taktis.id or icon URL"
-                className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-2 py-1 text-xs outline-none focus:border-[#2383E2]"
+                className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-2 py-1 text-xs outline-none focus:border-accent"
               />
               <button
                 type="button"
                 onClick={handleApplySiteFavicon}
-                className="btn-press rounded-[4px] bg-[#2383E2] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#1B6EC2]"
+                className="btn-press rounded-[4px] bg-accent px-2 py-1 text-[11px] font-medium text-on-accent hover:bg-accent-hover"
               >
                 Use
               </button>
             </div>
-            {siteError && <p className="mt-1 text-[11px] text-red-600">{siteError}</p>}
+            {siteError && <p className="mt-1 text-[11px] text-danger-fg">{siteError}</p>}
           </div>
         </div>
       )}

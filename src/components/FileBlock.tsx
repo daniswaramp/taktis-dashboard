@@ -195,7 +195,7 @@ export function TextFileEditorModal({ file, onClose, onSaved }: TextFileEditorMo
       role="dialog"
       aria-modal="true"
       aria-label={`Edit ${file.name}`}
-      className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-scrim/40 p-4"
     >
       <div className="anim-modal-in n-surface n-border flex max-h-[85vh] w-full max-w-2xl flex-col rounded-[8px] border shadow-2xl">
         <div className="n-border flex items-center justify-between border-b px-4 py-3">
@@ -216,7 +216,7 @@ export function TextFileEditorModal({ file, onClose, onSaved }: TextFileEditorMo
 
         <div className="flex-1 overflow-hidden p-4">
           {error && (
-            <div className="mb-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <div className="mb-3 rounded border border-danger/30 bg-danger-subtle px-3 py-2 text-xs text-danger-fg">
               {error}
             </div>
           )}
@@ -228,7 +228,7 @@ export function TextFileEditorModal({ file, onClose, onSaved }: TextFileEditorMo
               onChange={(e) => setTextContent(e.target.value)}
               rows={16}
               spellCheck={false}
-              className="n-border h-96 w-full resize-y rounded-[4px] border bg-transparent p-3 font-mono text-xs outline-none focus:border-[#2383E2]"
+              className="n-border h-96 w-full resize-y rounded-[4px] border bg-transparent p-3 font-mono text-xs outline-none focus:border-accent"
             />
           )}
         </div>
@@ -245,7 +245,7 @@ export function TextFileEditorModal({ file, onClose, onSaved }: TextFileEditorMo
             type="button"
             disabled={loading || saving}
             onClick={handleSave}
-            className="btn-press rounded-[4px] bg-[#2383E2] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
+            className="btn-press rounded-[4px] bg-accent px-3 py-1.5 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
           >
             {saving ? 'Saving…' : 'Save changes'}
           </button>
@@ -436,7 +436,7 @@ export function FileBlock({
           }
         }}
         className={`n-border rounded-[6px] border border-dashed p-4 text-center transition-colors ${
-          dragOver ? 'border-[#2383E2] bg-[#2383E2]/5' : ''
+          dragOver ? 'border-accent bg-accent/5' : ''
         }`}
       >
         <input
@@ -466,7 +466,7 @@ export function FileBlock({
         >
           {busy ? 'Uploading…' : 'Choose file'}
         </button>
-        {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+        {error && <p className="mt-2 text-xs text-danger-fg">{error}</p>}
       </div>
     );
   }
@@ -486,7 +486,7 @@ export function FileBlock({
           style={{
             backgroundImage:
               previewKind === 'svg' || fileRecord.name.toLowerCase().endsWith('.png')
-                ? 'radial-gradient(rgba(120,119,116,0.18) 1px, transparent 1px)'
+                ? 'radial-gradient(color-mix(in srgb, var(--text-secondary) 18%, transparent) 1px, transparent 1px)'
                 : undefined,
             backgroundSize: '12px 12px',
           }}
@@ -505,15 +505,15 @@ export function FileBlock({
 
     if (previewKind === 'html') {
       return (
-        <div className="n-border overflow-hidden rounded-[4px] border bg-white">
+        <div className="n-border overflow-hidden rounded-[4px] border bg-paper">
           {textLoading && textPreview === null ? (
-            <div className="py-12 text-center text-xs text-neutral-500">Loading HTML preview…</div>
+            <div className="py-12 text-center text-xs text-fg-secondary">Loading HTML preview…</div>
           ) : (
             <iframe
               title={`Preview ${fileRecord.name}`}
               sandbox="allow-scripts"
               srcDoc={textPreview ?? ''}
-              className={`w-full bg-white ${fullscreen ? 'h-[76vh]' : 'h-80'}`}
+              className={`w-full bg-paper ${fullscreen ? 'h-[76vh]' : 'h-80'}`}
             />
           )}
         </div>
@@ -523,7 +523,7 @@ export function FileBlock({
     if (previewKind === 'markdown') {
       return (
         <div
-          className={`n-border overflow-y-auto rounded-[4px] border bg-white/70 px-4 py-3 text-neutral-800 dark:bg-neutral-900/50 dark:text-neutral-200 ${
+          className={`n-border overflow-y-auto rounded-[4px] border bg-surface/70 px-4 py-3 text-fg ${
             fullscreen ? 'max-h-[76vh]' : 'max-h-96'
           }`}
         >
@@ -540,7 +540,7 @@ export function FileBlock({
       const parsed = textPreview ? parseCsvWithHeaders(textPreview) : { headers: [], rows: [] };
       return (
         <div
-          className={`n-border overflow-auto rounded-[4px] border bg-white/70 dark:bg-neutral-900/50 ${
+          className={`n-border overflow-auto rounded-[4px] border bg-surface/70 ${
             fullscreen ? 'max-h-[76vh]' : 'max-h-80'
           }`}
         >
@@ -551,7 +551,7 @@ export function FileBlock({
           ) : (
             <table className="min-w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="n-border border-b bg-neutral-50 dark:bg-neutral-800/50">
+                <tr className="n-border border-b bg-sidebar">
                   {parsed.headers.map((h) => (
                     <th key={h} className="n-border border-r px-2.5 py-1.5 font-semibold last:border-r-0">
                       {h}
@@ -579,7 +579,7 @@ export function FileBlock({
     if (previewKind === 'text') {
       return (
         <div
-          className={`n-border overflow-auto rounded-[4px] border bg-neutral-50/70 p-3 font-mono text-xs whitespace-pre-wrap dark:bg-neutral-900/60 ${
+          className={`n-border overflow-auto rounded-[4px] border bg-sidebar/70 p-3 font-mono text-xs whitespace-pre-wrap ${
             fullscreen ? 'max-h-[76vh]' : 'max-h-80'
           }`}
         >
@@ -593,7 +593,7 @@ export function FileBlock({
         <iframe
           title={`PDF ${fileRecord.name}`}
           src={inlineUrl}
-          className={`n-border w-full rounded-[4px] border bg-white ${
+          className={`n-border w-full rounded-[4px] border bg-paper ${
             fullscreen ? 'h-[78vh]' : 'h-96'
           }`}
         />
@@ -605,7 +605,7 @@ export function FileBlock({
         <video
           src={inlineUrl}
           controls
-          className={`n-border w-full rounded-[4px] border bg-black ${
+          className={`n-border w-full rounded-[4px] border bg-scrim ${
             fullscreen ? 'max-h-[78vh]' : 'max-h-80'
           }`}
         />
@@ -663,13 +663,13 @@ export function FileBlock({
                     }
                   }}
                   autoFocus
-                  className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-2 py-0.5 text-xs outline-none focus:border-[#2383E2]"
+                  className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-2 py-0.5 text-xs outline-none focus:border-accent"
                 />
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleRenameSubmit()}
-                  className="btn-press rounded-[4px] bg-[#2383E2] px-2 py-0.5 text-[11px] font-medium text-white"
+                  className="btn-press rounded-[4px] bg-accent px-2 py-0.5 text-[11px] font-medium text-on-accent"
                 >
                   Save
                 </button>
@@ -775,7 +775,7 @@ export function FileBlock({
             onClick={() => void handleDelete()}
             title="Delete file"
             aria-label="Delete file"
-            className="btn-press rounded-[4px] border border-red-200 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50"
+            className="btn-press rounded-[4px] border border-danger/30 px-2 py-1 text-xs font-medium text-danger-fg hover:bg-danger-subtle disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -786,7 +786,7 @@ export function FileBlock({
         <div className="anim-view mt-3">{renderPreviewBody(false)}</div>
       )}
 
-      {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+      {error && <p className="mt-2 text-xs text-danger-fg">{error}</p>}
 
       {editingText && (
         <TextFileEditorModal
@@ -802,7 +802,7 @@ export function FileBlock({
           aria-modal="true"
           aria-label={`Preview ${fileRecord.name}`}
           onClick={() => setLightboxOpen(false)}
-          className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-scrim/60 p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}

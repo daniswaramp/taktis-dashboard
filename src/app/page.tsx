@@ -31,10 +31,10 @@ export default async function HomePage() {
 
   if (unexpectedError || !actor) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-neutral-50 p-6">
-        <div className="w-full max-w-md rounded-xl border border-neutral-200 bg-white p-8 shadow-sm">
-          <h1 className="text-lg font-semibold text-neutral-900">Workspace configuration error</h1>
-          <p className="mt-2 text-sm text-neutral-600">
+      <main className="flex min-h-screen items-center justify-center bg-sidebar p-6">
+        <div className="w-full max-w-md rounded-xl border border-line bg-surface p-8 shadow-sm">
+          <h1 className="text-lg font-semibold text-fg">Workspace configuration error</h1>
+          <p className="mt-2 text-sm text-fg-secondary">
             {unexpectedError ?? 'Unable to verify authentication session.'}
           </p>
         </div>

@@ -158,7 +158,7 @@ export function UnauthorizedScreen({ email }: { email?: string | null }) {
   return (
     <main className="n-surface flex min-h-screen items-center justify-center p-6">
       <div className="n-border n-surface w-full max-w-md rounded-xl border p-8 shadow-sm">
-        <img src="/taktis-logo.svg" alt="Taktis" className="h-7 w-auto" />
+        <img src="/taktis-logo.svg" alt="Taktis" className="h-7 w-auto dark:hue-rotate-180 dark:invert" />
         <h1 className="mt-3 text-xl font-semibold">Access denied</h1>
         <p className="n-muted mt-2 text-sm">
           Access denied: email{email ? ` (${email})` : ''} is not in the workspace allowlist.
@@ -167,7 +167,7 @@ export function UnauthorizedScreen({ email }: { email?: string | null }) {
           type="button"
           disabled={signingOut}
           onClick={() => void handleSignOut()}
-          className="btn-press mt-6 w-full rounded-lg bg-[#2383E2] px-4 py-2 text-sm font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
+          className="btn-press mt-6 w-full rounded-lg bg-accent px-4 py-2 text-sm font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
         >
           {signingOut ? 'Signing out…' : 'Sign out'}
         </button>
@@ -1004,7 +1004,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
               checked={selectedPageIds.has(node.page.id)}
               onChange={() => togglePageSelected(node.page.id)}
               aria-label={`Select ${node.page.title || 'Untitled'}`}
-              className="h-3.5 w-3.5 shrink-0 accent-[#2383E2]"
+              className="h-3.5 w-3.5 shrink-0 accent-accent"
             />
           )}
 
@@ -1064,7 +1064,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       {mobileSidebarOpen && (
         <div
           onClick={() => setMobileSidebarOpen(false)}
-          className="anim-backdrop-in fixed inset-0 z-30 bg-black/30 md:hidden"
+          className="anim-backdrop-in fixed inset-0 z-30 bg-scrim/30 md:hidden"
         />
       )}
 
@@ -1091,7 +1091,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
               'sb:sidebar-width'
             );
           }}
-          className="hidden md:block absolute right-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[#2383E2]/40 transition-colors"
+          className="hidden md:block absolute right-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/40 transition-colors"
         />
         <div className="flex items-center justify-between px-3 py-2.5">
           <button
@@ -1099,7 +1099,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             onClick={() => setCmdOpen(true)}
             className="btn-press n-hover flex min-w-0 items-center gap-2 rounded-[4px] px-1.5 py-1 text-left text-[13.5px] font-medium"
           >
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] bg-[#37352F] text-[11px] font-semibold text-white">
+            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] bg-brand text-[11px] font-semibold text-on-brand">
               T
             </span>
             <span className="truncate">Taktis</span>
@@ -1156,7 +1156,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             </span>
             <span
               className={`rounded-[3px] px-1.5 py-0.5 text-[11px] font-medium ${
-                overdueReminderCount > 0 ? 'bg-[#EB5757]/15 text-[#EB5757]' : 'n-muted'
+                overdueReminderCount > 0 ? 'bg-danger/15 text-danger' : 'n-muted'
               }`}
             >
               {incompleteReminderCount}
@@ -1220,7 +1220,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                   aria-pressed={selectMode}
                   aria-label="Toggle multi-select delete mode"
                   className={`btn-press rounded-[3px] p-0.5 text-[11px] ${
-                    selectMode ? 'bg-[#2383E2] text-white' : 'n-muted n-hover'
+                    selectMode ? 'bg-accent text-on-accent' : 'n-muted n-hover'
                   }`}
                 >
                   <CheckSquare className="h-3.5 w-3.5" />
@@ -1278,7 +1278,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                           type="button"
                           disabled={bulkDeleting}
                           onClick={() => void handleBulkDeletePages()}
-                          className="btn-press flex-1 rounded bg-red-600 px-2 py-1 font-medium text-white hover:bg-red-700 disabled:opacity-50"
+                          className="btn-press flex-1 rounded bg-danger px-2 py-1 font-medium text-on-danger hover:bg-danger/90 disabled:opacity-50"
                         >
                           {bulkDeleting ? 'Deleting…' : `Confirm (${selectedPageIds.size})`}
                         </button>
@@ -1295,7 +1295,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                       <button
                         type="button"
                         onClick={() => setConfirmBulkDelete(true)}
-                        className="btn-press flex w-full items-center justify-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-1 font-medium text-red-600 hover:bg-red-100 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-400"
+                        className="btn-press flex w-full items-center justify-center gap-1 rounded border border-danger/30 bg-danger-subtle px-2 py-1 font-medium text-danger-fg hover:bg-danger/15"
                       >
                         <Trash2 className="h-3 w-3" />
                         <span>Delete selected ({selectedPageIds.size})</span>
@@ -1451,7 +1451,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         </header>
 
         {shellError && (
-          <div className="flex items-center justify-between border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
+          <div className="flex items-center justify-between border-b border-danger/30 bg-danger-subtle px-4 py-2 text-xs text-danger-fg">
             <span>{shellError}</span>
             <button
               type="button"
@@ -1518,7 +1518,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                 <button
                   type="button"
                   onClick={() => void handleCreatePage()}
-                  className="btn-press mt-4 rounded-[4px] bg-[#2383E2] px-4 py-2 text-sm font-medium text-white hover:bg-[#1B6EC2]"
+                  className="btn-press mt-4 rounded-[4px] bg-accent px-4 py-2 text-sm font-medium text-on-accent hover:bg-accent-hover"
                 >
                   + Create first page
                 </button>
@@ -1548,7 +1548,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                     'sb:drawer-width'
                   );
                 }}
-                className="hidden md:block absolute left-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-[#2383E2]/40 transition-colors"
+                className="hidden md:block absolute left-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/40 transition-colors"
               />
               {activeDrawer === 'reminders' ? (
                 <>
@@ -1570,7 +1570,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                             setShowCompletedReminders(next);
                             void loadReminders(next);
                           }}
-                          className="accent-[#2383E2]"
+                          className="accent-accent"
                         />
                         Done
                       </label>
@@ -1606,7 +1606,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                                 checked={r.content.completed}
                                 onChange={() => void handleToggleReminder(r)}
                                 aria-label={`Mark ${r.content.title || 'reminder'} completed`}
-                                className="mt-0.5 h-3.5 w-3.5 rounded accent-[#2383E2]"
+                                className="mt-0.5 h-3.5 w-3.5 rounded accent-accent"
                               />
                               <div className="min-w-0 flex-1">
                                 <p
@@ -1619,7 +1619,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                                 {r.content.due_at && (
                                   <p
                                     className={`mt-0.5 text-[11px] ${
-                                      isOverdue ? 'font-medium text-[#EB5757]' : 'n-muted'
+                                      isOverdue ? 'font-medium text-danger' : 'n-muted'
                                     }`}
                                   >
                                     {isOverdue ? 'Overdue · ' : ''}
@@ -1759,7 +1759,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                               <button
                                 type="button"
                                 onClick={() => void handleDrawerFileDelete(f.id)}
-                                className="rounded-[4px] border border-red-200 px-2 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-50"
+                                className="rounded-[4px] border border-danger/30 px-2 py-0.5 text-[11px] font-medium text-danger-fg hover:bg-danger-subtle"
                               >
                                 Delete
                               </button>
@@ -1779,7 +1779,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       {cmdOpen && (
         <div
           onClick={() => setCmdOpen(false)}
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 pt-20"
+          className="fixed inset-0 z-50 flex items-start justify-center bg-scrim/40 p-4 pt-20"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1912,7 +1912,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           role="dialog"
           aria-modal="true"
           aria-label="Settings and MCP"
-          className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          className="anim-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-scrim/40 p-4"
         >
           <div className="anim-modal-in n-surface n-border flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-[8px] border shadow-2xl">
             <div className="n-border flex items-center justify-between border-b px-5 py-3">
@@ -1969,33 +1969,33 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                       onChange={(e) => setNewKeyName(e.target.value)}
                       placeholder="Key label (e.g. Claude Desktop MCP)"
                       required
-                      className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-3 py-1.5 text-sm outline-none focus:border-[#2383E2]"
+                      className="n-border min-w-0 flex-1 rounded-[4px] border bg-transparent px-3 py-1.5 text-sm outline-none focus:border-accent"
                     />
                     <button
                       type="submit"
                       disabled={keysLoading || !newKeyName.trim()}
-                      className="btn-press rounded-[4px] bg-[#2383E2] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
+                      className="btn-press rounded-[4px] bg-accent px-4 py-1.5 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
                     >
                       Create key
                     </button>
                   </form>
 
                   {createdRawKey && (
-                    <div className="rounded-[4px] border border-amber-300 bg-amber-50 p-3 text-neutral-900">
-                      <p className="text-xs font-semibold text-amber-900">
+                    <div className="rounded-[4px] border border-warning-line bg-warning-subtle p-3 text-fg">
+                      <p className="text-xs font-semibold text-warning">
                         Copy your new API key now — it will not be shown again:
                       </p>
                       <div className="mt-2 flex items-center gap-2">
-                        <code className="min-w-0 flex-1 overflow-x-auto rounded border border-amber-200 bg-white px-2.5 py-1.5 font-mono text-xs">
+                        <code className="min-w-0 flex-1 overflow-x-auto rounded border border-warning-line bg-surface px-2.5 py-1.5 font-mono text-xs">
                           {createdRawKey}
                         </code>
                         <button
                           type="button"
                           onClick={() => void copyToClipboard(createdRawKey, 'key')}
-                          className="btn-press inline-flex shrink-0 items-center gap-1 rounded bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white"
+                          className="btn-press inline-flex shrink-0 items-center gap-1 rounded bg-fg px-3 py-1.5 text-xs font-medium text-bg"
                         >
                           {copiedLabel === 'key' ? (
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            <Check className="h-3.5 w-3.5" />
                           ) : (
                             <Copy className="h-3.5 w-3.5" />
                           )}
@@ -2023,7 +2023,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                           <button
                             type="button"
                             onClick={() => void handleRevokeApiKey(k.id)}
-                            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-red-200 px-2.5 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
+                            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-danger/30 px-2.5 py-1 text-[11px] font-medium text-danger-fg hover:bg-danger-subtle"
                           >
                             <Trash2 className="h-3 w-3" />
                             <span>Revoke</span>
@@ -2040,7 +2040,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                   <div className="n-border space-y-1.5 rounded-[4px] border p-2.5 text-[11.5px]">
                     <div className="flex items-center justify-between gap-2">
                       <span className="n-muted truncate">
-                        <strong className="text-neutral-900 dark:text-neutral-100">MCP URL (Claude / AGY):</strong>{' '}
+                        <strong className="text-fg">MCP URL (Claude / AGY):</strong>{' '}
                         <code className="font-mono">{origin}/api/mcp</code>
                       </span>
                       <button
@@ -2054,7 +2054,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                     </div>
                     <div className="flex items-center justify-between gap-2">
                       <span className="n-muted truncate">
-                        <strong className="text-neutral-900 dark:text-neutral-100">MCP URL (Gemini Web):</strong>{' '}
+                        <strong className="text-fg">MCP URL (Gemini Web):</strong>{' '}
                         <code className="font-mono">{origin}/api/mcp/gemini</code>
                       </span>
                       <button
@@ -2110,33 +2110,33 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                       onChange={(e) => setNewOAuthName(e.target.value)}
                       placeholder="Client name (e.g. Claude Web)"
                       required
-                      className="n-border rounded-[4px] border bg-transparent px-3 py-1.5 text-xs outline-none focus:border-[#2383E2]"
+                      className="n-border rounded-[4px] border bg-transparent px-3 py-1.5 text-xs outline-none focus:border-accent"
                     />
                     <input
                       type="text"
                       value={newOAuthRedirects}
                       onChange={(e) => setNewOAuthRedirects(e.target.value)}
                       placeholder="Redirect URIs (comma-separated)"
-                      className="n-border rounded-[4px] border bg-transparent px-3 py-1.5 text-xs outline-none focus:border-[#2383E2]"
+                      className="n-border rounded-[4px] border bg-transparent px-3 py-1.5 text-xs outline-none focus:border-accent"
                     />
                     <button
                       type="submit"
                       disabled={keysLoading || !newOAuthName.trim()}
-                      className="btn-press rounded-[4px] bg-[#2383E2] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
+                      className="btn-press rounded-[4px] bg-accent px-3 py-1.5 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
                     >
                       Create OAuth Client
                     </button>
                   </form>
 
                   {oauthError && (
-                    <p className="rounded-[4px] border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    <p className="rounded-[4px] border border-danger/30 bg-danger-subtle px-3 py-2 text-xs text-danger-fg">
                       {oauthError}
                     </p>
                   )}
 
                   {createdOAuthCreds && (
-                    <div className="space-y-2 rounded-[4px] border border-amber-300 bg-amber-50 p-3 text-xs text-neutral-900">
-                      <p className="font-semibold text-amber-900">
+                    <div className="space-y-2 rounded-[4px] border border-warning-line bg-warning-subtle p-3 text-xs text-fg">
+                      <p className="font-semibold text-warning">
                         Copy your OAuth credentials now — the secret will not be shown again:
                       </p>
                       <div className="flex items-center justify-between gap-2">
@@ -2146,7 +2146,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                         <button
                           type="button"
                           onClick={() => void copyToClipboard(createdOAuthCreds.client_id, 'oauth_id')}
-                          className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-amber-100"
+                          className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-warning-line bg-surface px-2 py-0.5 text-[11px] font-medium hover:bg-warning/15"
                         >
                           {copiedLabel === 'oauth_id' ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                           <span>{copiedLabel === 'oauth_id' ? 'Copied' : 'Copy ID'}</span>
@@ -2162,7 +2162,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                             onClick={() =>
                               void copyToClipboard(createdOAuthCreds.client_secret!, 'oauth_secret')
                             }
-                            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-amber-100"
+                            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-warning-line bg-surface px-2 py-0.5 text-[11px] font-medium hover:bg-warning/15"
                           >
                             {copiedLabel === 'oauth_secret' ? (
                               <Check className="h-3 w-3" />
@@ -2187,7 +2187,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                           <button
                             type="button"
                             onClick={() => void handleRevokeOAuthClient(c.id)}
-                            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-red-200 px-2.5 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
+                            className="btn-press inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-danger/30 px-2.5 py-1 text-[11px] font-medium text-danger-fg hover:bg-danger-subtle"
                           >
                             <Trash2 className="h-3 w-3" />
                             <span>Revoke</span>
@@ -2203,12 +2203,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                 <div className="space-y-4">
                   <div className="n-border n-muted space-y-1 rounded-[4px] border p-3 text-[11.5px]">
                     <p>
-                      <strong className="text-neutral-900 dark:text-neutral-100">Claude / Antigravity MCP URL:</strong>{' '}
+                      <strong className="text-fg">Claude / Antigravity MCP URL:</strong>{' '}
                       <code className="font-mono">{origin}/api/mcp</code>{' '}
                       (alias: <code className="font-mono">{origin}/mcp</code>)
                     </p>
                     <p>
-                      <strong className="text-neutral-900 dark:text-neutral-100">Gemini Web MCP URL:</strong>{' '}
+                      <strong className="text-fg">Gemini Web MCP URL:</strong>{' '}
                       <code className="font-mono">{origin}/api/mcp/gemini</code>{' '}
                       (atau <code className="font-mono">{origin}/api/mcp</code> dgn OAuth client bernama &ldquo;Gemini Web&rdquo;)
                     </p>
@@ -2225,7 +2225,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                         <span>{copiedLabel === 'mcp' ? 'Copied' : 'Copy JSON'}</span>
                       </button>
                     </div>
-                    <pre className="overflow-x-auto rounded-[4px] bg-[#202020] p-3 font-mono text-[11px] text-neutral-100">
+                    <pre className="overflow-x-auto rounded-[4px] bg-code p-3 font-mono text-[11px] text-code-fg">
                       {mcpSnippet}
                     </pre>
                   </div>
@@ -2241,7 +2241,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                         <span>{copiedLabel === 'rest' ? 'Copied' : 'Copy curl'}</span>
                       </button>
                     </div>
-                    <pre className="overflow-x-auto rounded-[4px] bg-[#202020] p-3 font-mono text-[11px] text-neutral-100">
+                    <pre className="overflow-x-auto rounded-[4px] bg-code p-3 font-mono text-[11px] text-code-fg">
                       {restSnippet}
                     </pre>
                   </div>
@@ -2291,7 +2291,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="At least 8 characters"
-                      className="n-border w-full rounded-[4px] border bg-transparent px-3 py-2 text-sm outline-none focus:border-[#2383E2]"
+                      className="n-border w-full rounded-[4px] border bg-transparent px-3 py-2 text-sm outline-none focus:border-accent"
                     />
                   </div>
                   <div>
@@ -2304,21 +2304,21 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                       value={confirmPassword}
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       placeholder="Repeat new password"
-                      className="n-border w-full rounded-[4px] border bg-transparent px-3 py-2 text-sm outline-none focus:border-[#2383E2]"
+                      className="n-border w-full rounded-[4px] border bg-transparent px-3 py-2 text-sm outline-none focus:border-accent"
                     />
                   </div>
                   {passwordError && (
-                    <p className="rounded bg-red-50 px-3 py-2 text-xs text-red-700">{passwordError}</p>
+                    <p className="rounded bg-danger-subtle px-3 py-2 text-xs text-danger-fg">{passwordError}</p>
                   )}
                   {passwordSuccess && (
-                    <p className="rounded bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
+                    <p className="rounded bg-success-subtle px-3 py-2 text-xs text-success">
                       Password updated. You can use it next time you sign in.
                     </p>
                   )}
                   <button
                     type="submit"
                     disabled={passwordSaving}
-                    className="btn-press rounded-[4px] bg-[#2383E2] px-4 py-2 text-xs font-medium text-white hover:bg-[#1B6EC2] disabled:opacity-50"
+                    className="btn-press rounded-[4px] bg-accent px-4 py-2 text-xs font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
                   >
                     {passwordSaving ? 'Updating…' : 'Update password'}
                   </button>

@@ -49,7 +49,7 @@ export function renderInlineMarkdown(
               target="_blank"
               rel="noreferrer"
               onClick={(e) => e.stopPropagation()}
-              className="underline decoration-neutral-400 underline-offset-2 hover:text-[#2383E2]"
+              className="underline decoration-fg-tertiary underline-offset-2 hover:text-accent"
             >
               {innerLabel}
             </a>
@@ -63,14 +63,14 @@ export function renderInlineMarkdown(
                 e.stopPropagation();
                 opts.onNavigateLink?.(href, label);
               }}
-              className="inline underline decoration-neutral-400 underline-offset-2 hover:text-[#2383E2]"
+              className="inline underline decoration-fg-tertiary underline-offset-2 hover:text-accent"
             >
               {innerLabel}
             </button>
           );
         } else {
           nodes.push(
-            <span key={`lbl-${key++}`} className="font-medium underline decoration-neutral-300 underline-offset-2">
+            <span key={`lbl-${key++}`} className="font-medium underline decoration-line-strong underline-offset-2">
               {innerLabel}
             </span>
           );
@@ -98,7 +98,7 @@ export function renderInlineMarkdown(
       nodes.push(
         <code
           key={`c-${key++}`}
-          className="rounded bg-neutral-100 px-1 py-0.5 font-mono text-[0.88em] text-rose-700 dark:bg-neutral-800 dark:text-rose-300"
+          className="rounded bg-hover px-1 py-0.5 font-mono text-[0.88em] text-danger-fg"
         >
           {token.slice(1, -1)}
         </code>
@@ -147,8 +147,8 @@ export function renderMarkdownDocument(
         i++;
       }
       elements.push(
-        <div key={`code-${key++}`} className="my-2 overflow-hidden rounded-[6px] border border-neutral-800 bg-neutral-900 text-neutral-100">
-          <div className="border-b border-neutral-800 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-neutral-400">
+        <div key={`code-${key++}`} className="my-2 overflow-hidden rounded-[6px] border border-code-line bg-code text-code-fg">
+          <div className="border-b border-code-line px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-code-muted">
             {lang}
           </div>
           <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed">
@@ -223,7 +223,7 @@ export function renderMarkdownDocument(
         <div key={`tbl-${key++}`} className="n-border my-2 overflow-x-auto rounded-[4px] border">
           <table className="min-w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="n-border border-b bg-neutral-50/70 dark:bg-neutral-800/50">
+              <tr className="n-border border-b bg-sidebar/70">
                 {headers.map((h, idx) => (
                   <th key={idx} className="n-border border-r px-2.5 py-1.5 font-semibold last:border-r-0">
                     {renderInlineMarkdown(h, opts)}
