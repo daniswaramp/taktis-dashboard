@@ -152,12 +152,33 @@ export interface TrashItem {
   descendant_count: number;
 }
 
+/** Inline formatting of one rich-text span (Notion-style). `color` is "default", a palette name, or "<name>_background". */
+export interface RichTextAnnotations {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strikethrough: boolean;
+  code: boolean;
+  color: string;
+}
+
+export interface RichTextSpan {
+  text: string;
+  annotations: RichTextAnnotations;
+  href?: string;
+}
+
 export interface Block {
   id: string;
   page_id: string;
   type: BlockType;
   position: number;
   content: Record<string, unknown>;
+  /**
+   * Optional formatted spans for the block's text (editor spike; column not applied yet).
+   * `content.text` stays authoritative: spans are only used while their concatenated text equals it.
+   */
+  rich_text?: RichTextSpan[] | null;
   updated_by?: string | null;
   created_at: string;
   updated_at: string;

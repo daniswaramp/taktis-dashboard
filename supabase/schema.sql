@@ -39,6 +39,14 @@ create table if not exists public.blocks (
 
 alter table public.blocks add column if not exists updated_by text;
 
+-- Rich text (editor spike). Optional Notion-style spans for a block's text:
+--   [{ "text": "Hi", "annotations": { "bold": true, "italic": false, "underline": false,
+--      "strikethrough": false, "code": false, "color": "default" }, "href": "https://..." }]
+-- content.text (content.title for toggles) stays the authoritative plain text that REST/MCP agents read and
+-- write. rich_text is only honoured while its concatenated span text equals that plain text, and the API
+-- must reset it to null whenever text is written without it, so a stale value can never be shown.
+alter table public.blocks add column if not exists rich_text jsonb default null;
+
 create table if not exists public.database_views (
   id uuid primary key default gen_random_uuid(),
   database_id uuid not null references public.pages(id) on delete cascade,
