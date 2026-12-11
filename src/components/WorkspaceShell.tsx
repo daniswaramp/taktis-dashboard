@@ -31,7 +31,10 @@ import {
 } from 'lucide-react';
 import { getBrowserClient } from '@/lib/supabase-browser';
 import { TaktisLogo } from './ui/TaktisLogo';
+import { useToast } from './ui/Toast';
 import { useTheme } from './ui/useTheme';
+import { TrashBanner } from './TrashBanner';
+import { TrashPanel } from './TrashPanel';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import {
   isTextEditableFile,
@@ -233,9 +236,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [origin, setOrigin] = useState('https://your-workspace.vercel.app');
 
   const [shellError, setShellError] = useState<string | null>(null);
+  const { toast } = useToast();
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [trashBusy, setTrashBusy] = useState(false);
+  const trashButtonRef = useRef<HTMLButtonElement | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedPageIds, setSelectedPageIds] = useState<Set<string>>(new Set());
-  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>(240);
   const [drawerWidth, setDrawerWidth] = useState<number>(320);
@@ -379,17 +385,19 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     setActivityLog(data.activity ?? []);
   }, []);
 
-  const loadPageDetail = useCallback(async (pageId: string, silent = false) => {
+  /** Loads the open page. Resolves true when it exists, including when it is in Trash. */
+  const loadPageDetail = useCallback(async (pageId: string, silent = false): Promise<boolean> => {
     if (!silent) setLoadingPage(true);
     try {
-      const res = await fetch(`/api/v1/pages/${pageId}`);
+      // include_trashed: a page the other user just trashed must show the in-Trash banner, not vanish.
+      const res = await fetch(`/api/v1/pages/${pageId}?include_trashed=true`);
       if (res.status === 404) {
         if (activePageIdRef.current === pageId) {
           setActivePage(null);
           setActiveBlocks([]);
           setActivePageFiles([]);
         }
-        return;
+        return false;
       }
       if (!res.ok) {
         throw new Error('Failed to load page');
@@ -400,10 +408,11 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         files: FileRecord[];
       };
 
-      if (activePageIdRef.current !== pageId) return;
+      if (activePageIdRef.current !== pageId) return true;
 
       setActivePage((prev) => {
-        if (prev && prev.id === data.page.id && dirtyPageMetaRef.current) {
+        // A pending local title/icon edit wins, except when the page was just moved to Trash.
+        if (prev && prev.id === data.page.id && dirtyPageMetaRef.current && !data.page.archived) {
           return prev;
         }
         return data.page;
@@ -426,10 +435,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       });
 
       setActivePageFiles(data.files);
+      return true;
     } catch (err) {
       if (!silent) {
         setShellError(err instanceof Error ? err.message : 'Failed to load page');
       }
+      return true;
     } finally {
       if (!silent) setLoadingPage(false);
     }
@@ -542,15 +553,20 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         void loadPages().then((freshPages) => {
           const currentId = activePageIdRef.current;
           if (currentId && !freshPages.some((p) => p.id === currentId)) {
-            const fallback = freshPages.find((p) => !p.is_template && !p.archived) ?? null;
-            setActivePageId(fallback ? fallback.id : null);
-            if (fallback) {
-              void loadPageDetail(fallback.id);
-            } else {
-              setActivePage(null);
-              setActiveBlocks([]);
-              setActivePageFiles([]);
-            }
+            // The open page is no longer in the sidebar list: it is either in Trash (keep it
+            // open read-only with the banner) or truly gone (fall back to another page).
+            void loadPageDetail(currentId, true).then((found) => {
+              if (found || activePageIdRef.current !== currentId) return;
+              const fallback = freshPages.find((p) => !p.is_template && !p.archived) ?? null;
+              setActivePageId(fallback ? fallback.id : null);
+              if (fallback) {
+                void loadPageDetail(fallback.id);
+              } else {
+                setActivePage(null);
+                setActiveBlocks([]);
+                setActivePageFiles([]);
+              }
+            });
           }
         });
       }, 250);
@@ -671,17 +687,45 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const toggleSelectMode = () => {
     setSelectMode((prev) => !prev);
     setSelectedPageIds(new Set());
-    setConfirmBulkDelete(false);
   };
 
   const togglePageSelected = (pageId: string) => {
-    setConfirmBulkDelete(false);
     setSelectedPageIds((prev) => {
       const next = new Set(prev);
       if (next.has(pageId)) next.delete(pageId);
       else next.add(pageId);
       return next;
     });
+  };
+
+  /** Restores pages moved to Trash (the toast's Undo). Re-opens the page the user was on. */
+  const undoTrash = async (ids: string[], reopenId: string | null = null) => {
+    try {
+      const results = await Promise.all(
+        ids.map((id) => fetch(`/api/v1/trash/${id}/restore`, { method: 'POST' }))
+      );
+      // 409 means it was already restored (for example by the other user): nothing to undo.
+      if (results.some((r) => !r.ok && r.status !== 409 && r.status !== 404)) {
+        throw new Error('Failed to restore from Trash');
+      }
+      await Promise.all([loadPages(), loadReminders()]);
+      if (reopenId) selectPage(reopenId);
+    } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to restore from Trash');
+    }
+  };
+
+  /** The id of the open page when it is one of `ids` or lives under one of them. */
+  const openPageInside = (ids: string[]): string | null => {
+    const parentById = new Map(pages.map((p) => [p.id, p.parent_id]));
+    let cursor: string | null = activePageIdRef.current;
+    const guard = new Set<string>();
+    while (cursor && !guard.has(cursor)) {
+      if (ids.includes(cursor)) return activePageIdRef.current;
+      guard.add(cursor);
+      cursor = parentById.get(cursor) ?? null;
+    }
+    return null;
   };
 
   const handleBulkDeletePages = async () => {
@@ -694,19 +738,30 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         return !pid || !selectedPageIds.has(pid);
       });
 
+      const reopenId = openPageInside(targets);
+      const trashedIds: string[] = [];
       for (const id of targets) {
         const res = await fetch(`/api/v1/pages/${id}`, { method: 'DELETE' });
-        if (!res.ok && res.status !== 404) {
-          throw new Error('Failed to delete selected page');
+        if (res.ok) {
+          trashedIds.push(id);
+        } else if (res.status !== 404 && res.status !== 409) {
+          throw new Error('Failed to move selected page to Trash');
         }
+      }
+      if (trashedIds.length > 0) {
+        toast({
+          message:
+            trashedIds.length === 1 ? 'Moved to Trash' : `${trashedIds.length} pages moved to Trash`,
+          actionLabel: 'Undo',
+          onAction: () => undoTrash(trashedIds, reopenId),
+        });
       }
 
       const freshPages = await loadPages();
       await loadReminders();
       setSelectMode(false);
       setSelectedPageIds(new Set());
-      setConfirmBulkDelete(false);
-
+  
       const currentId = activePageIdRef.current;
       if (currentId && !freshPages.some((p) => p.id === currentId && !p.archived)) {
         const nextPage = freshPages.find((p) => !p.is_template && !p.archived) ?? freshPages[0] ?? null;
@@ -720,7 +775,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         }
       }
     } catch (err) {
-      setShellError(err instanceof Error ? err.message : 'Failed to delete selected pages');
+      setShellError(err instanceof Error ? err.message : 'Failed to move selected pages to Trash');
     } finally {
       setBulkDeleting(false);
     }
@@ -728,10 +783,16 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
 
   const handleDeletePage = async (pageId: string) => {
     try {
+      const reopenId = openPageInside([pageId]);
       const res = await fetch(`/api/v1/pages/${pageId}`, { method: 'DELETE' });
       if (!res.ok) {
-        throw new Error('Failed to delete page');
+        throw new Error('Failed to move page to Trash');
       }
+      toast({
+        message: 'Moved to Trash',
+        actionLabel: 'Undo',
+        onAction: () => undoTrash([pageId], reopenId),
+      });
       const freshPages = await loadPages();
       await loadReminders();
       if (activePageIdRef.current === pageId) {
@@ -746,7 +807,55 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         }
       }
     } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to move page to Trash');
+    }
+  };
+
+  /** Restores the open (trashed) page from the banner. */
+  const handleRestoreOpenPage = async () => {
+    const pageId = activePageIdRef.current;
+    if (!pageId || trashBusy) return;
+    setTrashBusy(true);
+    try {
+      const res = await fetch(`/api/v1/trash/${pageId}/restore`, { method: 'POST' });
+      if (!res.ok && res.status !== 409) throw new Error('Failed to restore page');
+      await Promise.all([loadPages(), loadReminders()]);
+      await loadPageDetail(pageId, true);
+      toast({ message: 'Page restored' });
+    } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to restore page');
+    } finally {
+      setTrashBusy(false);
+    }
+  };
+
+  /** Permanently deletes the open (trashed) page from the banner, then opens another page. */
+  const handlePurgeOpenPage = async () => {
+    const pageId = activePageIdRef.current;
+    if (!pageId || trashBusy) return;
+    setTrashBusy(true);
+    try {
+      const res = await fetch(`/api/v1/trash/${pageId}`, { method: 'DELETE' });
+      if (!res.ok && res.status !== 404) throw new Error('Failed to delete page');
+      const freshPages = await loadPages();
+      openFallbackPage(freshPages);
+      toast({ message: 'Deleted permanently' });
+    } catch (err) {
       setShellError(err instanceof Error ? err.message : 'Failed to delete page');
+    } finally {
+      setTrashBusy(false);
+    }
+  };
+
+  const openFallbackPage = (freshPages: Page[]) => {
+    const nextPage = freshPages.find((p) => !p.is_template && !p.archived) ?? freshPages[0] ?? null;
+    if (nextPage) {
+      selectPage(nextPage.id);
+    } else {
+      setActivePageId(null);
+      setActivePage(null);
+      setActiveBlocks([]);
+      setActivePageFiles([]);
     }
   };
 
@@ -1244,8 +1353,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                         setSelectedPageIds(
                           selectedPageIds.size === visibleIds.length ? new Set() : new Set(visibleIds)
                         );
-                        setConfirmBulkDelete(false);
-                      }}
+                                          }}
                       className="n-muted n-hover rounded px-1.5 py-0.5 underline"
                     >
                       {selectedPageIds.size > 0 ? 'Toggle all' : 'All'}
@@ -1262,35 +1370,17 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
 
                 {selectedPageIds.size > 0 && (
                   <div className="flex items-center gap-1">
-                    {confirmBulkDelete ? (
-                      <>
-                        <button
-                          type="button"
-                          disabled={bulkDeleting}
-                          onClick={() => void handleBulkDeletePages()}
-                          className="btn-press flex-1 rounded bg-danger px-2 py-1 font-medium text-on-danger hover:bg-danger/90 disabled:opacity-50"
-                        >
-                          {bulkDeleting ? 'Deleting…' : `Confirm (${selectedPageIds.size})`}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={bulkDeleting}
-                          onClick={() => setConfirmBulkDelete(false)}
-                          className="n-border n-hover rounded border px-2 py-1"
-                        >
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmBulkDelete(true)}
-                        className="btn-press flex w-full items-center justify-center gap-1 rounded border border-danger/30 bg-danger-subtle px-2 py-1 font-medium text-danger-fg hover:bg-danger/15"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        <span>Delete selected ({selectedPageIds.size})</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled={bulkDeleting}
+                      onClick={() => void handleBulkDeletePages()}
+                      className="btn-press flex w-full items-center justify-center gap-1 rounded border border-danger/30 bg-danger-subtle px-2 py-1 font-medium text-danger-fg hover:bg-danger/15 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>
+                        {bulkDeleting ? 'Moving…' : `Move to Trash (${selectedPageIds.size})`}
+                      </span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -1355,7 +1445,42 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           </section>
         </div>
 
-        <div className="n-border space-y-[1px] border-t px-2 py-2 text-[13px]">
+        <div className="n-border relative space-y-[1px] border-t px-2 py-2 text-[13px]">
+          {trashOpen && (
+            <TrashPanel
+              className="absolute bottom-full left-2 z-50 mb-1"
+              triggerRef={trashButtonRef}
+              onClose={() => setTrashOpen(false)}
+              onOpenPage={(pageId) => {
+                setTrashOpen(false);
+                selectPage(pageId);
+              }}
+              onRestored={(restored) => {
+                void Promise.all([loadPages(), loadReminders()]);
+                if (activePageIdRef.current === restored.id) {
+                  void loadPageDetail(restored.id, true);
+                }
+              }}
+              onPurged={(purgedId) => {
+                void loadPages().then((freshPages) => {
+                  if (activePageIdRef.current === purgedId) openFallbackPage(freshPages);
+                });
+              }}
+            />
+          )}
+          <button
+            ref={trashButtonRef}
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={trashOpen}
+            onClick={() => setTrashOpen((open) => !open)}
+            className={`btn-press n-muted flex w-full items-center gap-2.5 rounded-[4px] px-2 py-[5px] ${
+              trashOpen ? 'n-active' : 'n-hover'
+            }`}
+          >
+            <Trash2 className="h-4 w-4" />
+            <span>Trash</span>
+          </button>
           <button
             type="button"
             onClick={() => setNotionImportOpen(true)}
@@ -1448,7 +1573,18 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                 Loading…
               </div>
             ) : activePage ? (
+              <>
+              {activePage.archived && (
+                <div className="sticky top-0 z-20">
+                  <TrashBanner
+                    busy={trashBusy}
+                    onRestore={handleRestoreOpenPage}
+                    onDeleteForever={handlePurgeOpenPage}
+                  />
+                </div>
+              )}
               <PageEditor
+                readOnly={activePage.archived}
                 page={activePage}
                 blocks={activeBlocks}
                 files={activePageFiles}
@@ -1487,6 +1623,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                   dirtyPageMetaRef.current = dirty;
                 }}
               />
+              </>
             ) : (
               <div className="flex h-full flex-col items-center justify-center p-8 text-center">
                 <p className="text-base font-medium">Your workspace is empty</p>

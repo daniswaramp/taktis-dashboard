@@ -20,6 +20,7 @@ import {
   type FileRecord,
   type Page,
   type ReminderContent,
+  type TrashItem,
 } from './types';
 
 export interface WorkspaceQueryError {
@@ -86,6 +87,104 @@ async function requirePageExists(
   return data as Page;
 }
 
+/** Days a page stays in Trash before it is permanently deleted. */
+export const TRASH_RETENTION_DAYS = 30;
+
+type PageAccess = 'read' | 'write';
+
+/**
+ * Loads a page that is not in Trash. Reading a trashed page is a 404 (it is gone from the
+ * workspace), writing to one is a 409 (it still exists and can be restored).
+ */
+async function requireLivePage(
+  client: WorkspaceDb,
+  pageId: string,
+  access: PageAccess,
+  message = 'Page not found'
+): Promise<Page> {
+  const page = await requirePageExists(client, pageId, message);
+  assertPageNotTrashed(page, access);
+  return page;
+}
+
+function assertPageNotTrashed(page: Pick<Page, 'archived'>, access: PageAccess): void {
+  if (!page.archived) return;
+  if (access === 'read') {
+    throw new HttpError(
+      404,
+      'Page is in Trash. Restore it to access it.',
+      'PAGE_IN_TRASH'
+    );
+  }
+  throw new HttpError(
+    409,
+    'Page is in Trash and cannot be modified. Restore it first.',
+    'PAGE_IN_TRASH'
+  );
+}
+
+function sameTrashBatch(
+  a: { deleted_at?: string | null },
+  b: { deleted_at?: string | null }
+): boolean {
+  const ta = a.deleted_at ? Date.parse(a.deleted_at) : null;
+  const tb = b.deleted_at ? Date.parse(b.deleted_at) : null;
+  return ta === tb;
+}
+
+interface PageTreeRow {
+  id: string;
+  parent_id: string | null;
+  title: string;
+  icon: string | null;
+  is_database?: boolean;
+  archived: boolean;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  updated_at?: string;
+}
+
+const PAGE_TREE_COLUMNS =
+  'id, parent_id, title, icon, is_database, archived, deleted_at, deleted_by, updated_at';
+
+async function loadPageTree(client: WorkspaceDb): Promise<PageTreeRow[]> {
+  const { data, error } = await client.from('pages').select(PAGE_TREE_COLUMNS);
+  assertNoDbError(error, 'Failed to load page tree');
+  return (data ?? []) as PageTreeRow[];
+}
+
+function childrenIndex(rows: PageTreeRow[]): Map<string, PageTreeRow[]> {
+  const index = new Map<string, PageTreeRow[]>();
+  for (const row of rows) {
+    if (row.parent_id === null || row.parent_id === undefined) continue;
+    const list = index.get(row.parent_id);
+    if (list) list.push(row);
+    else index.set(row.parent_id, [row]);
+  }
+  return index;
+}
+
+/** Collects every descendant of `rootId` (excluding the root) accepted by `include`. */
+function collectDescendants(
+  rootId: string,
+  index: Map<string, PageTreeRow[]>,
+  include: (row: PageTreeRow) => boolean
+): PageTreeRow[] {
+  const out: PageTreeRow[] = [];
+  const seen = new Set<string>([rootId]);
+  const stack = [rootId];
+  while (stack.length > 0) {
+    const current = stack.pop() as string;
+    for (const child of index.get(current) ?? []) {
+      if (seen.has(child.id) || !include(child)) continue;
+      seen.add(child.id);
+      out.push(child);
+      stack.push(child.id);
+    }
+  }
+  return out;
+}
+
 function normalizeTitle(title: unknown, fallback = 'Untitled'): string {
   if (title === undefined || title === null) {
     return fallback;
@@ -150,10 +249,15 @@ export async function listPages(
 
 export async function getPageWithBlocks(
   pageId: string,
-  db?: WorkspaceClient
+  db?: WorkspaceClient,
+  opts: { includeTrashed?: boolean } = {}
 ): Promise<{ page: Page; blocks: Block[]; files: FileRecord[] }> {
   const client = resolveDb(db);
   const page = await requirePageExists(client, pageId);
+  // Trashed pages are hidden unless the caller (the web UI's read-only Trash view) opts in.
+  if (!opts.includeTrashed) {
+    assertPageNotTrashed(page, 'read');
+  }
 
   const [blocksRes, filesRes] = await Promise.all([
     client
@@ -218,7 +322,7 @@ export async function createPage(
   const parentId = input.parent_id ?? null;
 
   if (parentId !== null) {
-    const parent = await requirePageExists(client, parentId, 'Parent page not found');
+    const parent = await requireLivePage(client, parentId, 'write', 'Parent page not found');
     if (parent.parent_id !== null && !parent.is_database) {
       throw new HttpError(
         400,
@@ -339,7 +443,7 @@ export async function createPagesBulk(
 
   for (const item of items) {
     if (item.parent_id !== undefined && item.parent_id !== null) {
-      await requirePageExists(client, item.parent_id, 'Parent page not found');
+      await requireLivePage(client, item.parent_id, 'write', 'Parent page not found');
     }
   }
 
@@ -400,7 +504,15 @@ export async function updatePage(
   db?: WorkspaceClient
 ): Promise<Page> {
   const client = resolveDb(db);
-  const existing = await requirePageExists(client, pageId);
+  let existing = await requirePageExists(client, pageId);
+
+  if (existing.archived) {
+    // The only write allowed on a trashed page is taking it out of Trash.
+    if (patch.archived !== false) {
+      assertPageNotTrashed(existing, 'write');
+    }
+    existing = await restorePage(pageId, client, patch.actor);
+  }
 
   if (patch.parent_id !== undefined && patch.parent_id !== null) {
     if (patch.parent_id === pageId) {
@@ -426,6 +538,13 @@ export async function updatePage(
     const targetParent = rowById.get(patch.parent_id);
     if (!targetParent) {
       throw new HttpError(404, 'Parent page not found', 'NOT_FOUND');
+    }
+    if (targetParent.archived) {
+      throw new HttpError(
+        409,
+        'Target parent page is in Trash. Restore it first.',
+        'PAGE_IN_TRASH'
+      );
     }
 
     const visited = new Set<string>();
@@ -474,9 +593,6 @@ export async function updatePage(
   if (patch.is_template !== undefined) {
     updates.is_template = patch.is_template;
   }
-  if (patch.archived !== undefined) {
-    updates.archived = patch.archived;
-  }
   if (patch.position !== undefined) {
     if (typeof patch.position !== 'number' || !Number.isFinite(patch.position)) {
       throw new HttpError(400, 'position must be a finite number', 'VALIDATION_ERROR');
@@ -496,32 +612,273 @@ export async function updatePage(
     updates.updated_by = patch.actor;
   }
 
-  if (Object.keys(updates).length === 0) {
-    return existing;
+  let result = existing;
+  if (Object.keys(updates).length > 0) {
+    const { data, error } = await client
+      .from('pages')
+      .update(updates)
+      .eq('id', pageId)
+      .select('*')
+      .single();
+
+    assertNoDbError(error, 'Failed to update page');
+    result = data as Page;
+  }
+
+  // `archived: true` is the same as deleting: the page and its sub-pages move to Trash.
+  if (patch.archived === true) {
+    await deletePage(pageId, client, patch.actor);
+    return requirePageExists(client, pageId);
+  }
+
+  return result;
+}
+
+export interface TrashResult {
+  /** The page the caller trashed. */
+  id: string;
+  /** Number of pages moved to Trash (the page plus its sub-pages). */
+  trashed_count: number;
+  /** Shared by the whole subtree so it restores together. */
+  deleted_at: string;
+}
+
+/**
+ * Moves a page and all of its sub-pages to Trash (soft delete). The whole subtree gets the same
+ * `deleted_at`, so restoring the page brings the same set back. Sub-pages that were already
+ * in Trash from an earlier action keep their own timestamp.
+ */
+export async function deletePage(
+  pageId: string,
+  db?: WorkspaceClient,
+  actor?: string,
+  now: Date = new Date()
+): Promise<TrashResult> {
+  const client = resolveDb(db);
+  const page = await requireLivePage(client, pageId, 'write');
+
+  const rows = await loadPageTree(client);
+  const descendants = collectDescendants(pageId, childrenIndex(rows), (row) => !row.archived);
+  const ids = [pageId, ...descendants.map((row) => row.id)];
+  const deletedAt = now.toISOString();
+  const deletedBy = actor ?? null;
+
+  const { error } = await client
+    .from('pages')
+    .update({ archived: true, deleted_at: deletedAt, deleted_by: deletedBy })
+    .in('id', ids);
+  assertNoDbError(error, 'Failed to move page to Trash');
+
+  await logActivity(
+    {
+      entity_type: 'page',
+      entity_id: pageId,
+      actor: actor ?? 'system',
+      action: 'trash_page',
+      diff: { title: page.title, deleted_at: deletedAt, trashed_count: ids.length },
+    },
+    client
+  );
+
+  return { id: pageId, trashed_count: ids.length, deleted_at: deletedAt };
+}
+
+/**
+ * Permanently deletes a page. Sub-pages, blocks and database views go with it through the
+ * `on delete cascade` foreign keys; `files.page_id`/`block_id` are `on delete set null`, so
+ * file rows and their storage objects are left in place exactly as the old hard delete did.
+ * Only pages that are in Trash can be purged unless `force` is set.
+ */
+export async function purgePage(
+  pageId: string,
+  db?: WorkspaceClient,
+  actor?: string,
+  opts: { force?: boolean } = {}
+): Promise<{ id: string; purged_count: number }> {
+  const client = resolveDb(db);
+  const page = await requirePageExists(client, pageId);
+  if (!page.archived && !opts.force) {
+    throw new HttpError(
+      409,
+      'Page is not in Trash. Move it to Trash before deleting it permanently.',
+      'NOT_IN_TRASH'
+    );
+  }
+
+  const rows = await loadPageTree(client);
+  const descendants = collectDescendants(pageId, childrenIndex(rows), () => true);
+
+  const { error } = await client.from('pages').delete().eq('id', pageId);
+  assertNoDbError(error, 'Failed to delete page');
+
+  await logActivity(
+    {
+      entity_type: 'page',
+      entity_id: pageId,
+      actor: actor ?? 'system',
+      action: 'purge_page',
+      diff: { title: page.title, purged_count: descendants.length + 1 },
+    },
+    client
+  );
+
+  return { id: pageId, purged_count: descendants.length + 1 };
+}
+
+/**
+ * Restores a trashed page together with the sub-pages trashed in the same action. If its
+ * parent is still in Trash (or no longer exists) the page comes back at the top level.
+ */
+export async function restorePage(
+  pageId: string,
+  db?: WorkspaceClient,
+  actor?: string
+): Promise<Page> {
+  const client = resolveDb(db);
+  const page = await requirePageExists(client, pageId);
+  if (!page.archived) {
+    throw new HttpError(409, 'Page is not in Trash', 'NOT_IN_TRASH');
+  }
+
+  const rows = await loadPageTree(client);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const batch = collectDescendants(
+    pageId,
+    childrenIndex(rows),
+    (row) => row.archived && sameTrashBatch(row, page)
+  );
+
+  const parent = page.parent_id ? byId.get(page.parent_id) : undefined;
+  const parentIsLive = parent !== undefined && !parent.archived;
+  const reparent = page.parent_id !== null && !parentIsLive;
+
+  const rootPatch: Record<string, unknown> = {
+    archived: false,
+    deleted_at: null,
+    deleted_by: null,
+  };
+  if (reparent) {
+    rootPatch.parent_id = null;
+    rootPatch.position = await getNextPagePosition(client, null);
+  }
+  if (actor !== undefined) {
+    rootPatch.updated_by = actor;
   }
 
   const { data, error } = await client
     .from('pages')
-    .update(updates)
+    .update(rootPatch)
     .eq('id', pageId)
     .select('*')
     .single();
+  assertNoDbError(error, 'Failed to restore page');
 
-  assertNoDbError(error, 'Failed to update page');
+  if (batch.length > 0) {
+    const { error: childError } = await client
+      .from('pages')
+      .update({ archived: false, deleted_at: null, deleted_by: null })
+      .in(
+        'id',
+        batch.map((row) => row.id)
+      );
+    assertNoDbError(childError, 'Failed to restore sub-pages');
+  }
+
+  await logActivity(
+    {
+      entity_type: 'page',
+      entity_id: pageId,
+      actor: actor ?? 'system',
+      action: 'restore_page',
+      diff: {
+        title: page.title,
+        restored_count: batch.length + 1,
+        moved_to_top_level: reparent,
+      },
+    },
+    client
+  );
+
   return data as Page;
 }
 
-export async function deletePage(pageId: string, db?: WorkspaceClient): Promise<void> {
+/**
+ * Lists top-level items in Trash (a page whose parent was trashed in the same action is
+ * shown inside that parent, not on its own), newest first. Items older than the retention
+ * period are purged first.
+ */
+export async function listTrash(
+  opts: { query?: string } = {},
+  db?: WorkspaceClient,
+  now: Date = new Date()
+): Promise<TrashItem[]> {
   const client = resolveDb(db);
-  await requirePageExists(client, pageId);
 
-  const { error } = await client.from('pages').delete().eq('id', pageId);
-  assertNoDbError(error, 'Failed to delete page');
+  try {
+    await purgeExpiredTrash(TRASH_RETENTION_DAYS, client, now);
+  } catch {
+    // Listing must not fail because the opportunistic cleanup did.
+  }
+
+  const rows = await loadPageTree(client);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const index = childrenIndex(rows);
+  const needle = typeof opts.query === 'string' ? opts.query.trim().toLowerCase() : '';
+
+  const items: TrashItem[] = [];
+  for (const row of rows) {
+    if (!row.archived) continue;
+    const parent = row.parent_id ? byId.get(row.parent_id) : undefined;
+    if (parent && parent.archived && sameTrashBatch(parent, row)) continue;
+    if (needle && !(row.title ?? '').toLowerCase().includes(needle)) continue;
+
+    const batch = collectDescendants(row.id, index, (c) => c.archived && sameTrashBatch(c, row));
+    items.push({
+      id: row.id,
+      title: row.title,
+      icon: row.icon ?? null,
+      is_database: Boolean(row.is_database),
+      parent_id: row.parent_id ?? null,
+      parent_title: parent ? parent.title : null,
+      deleted_at: row.deleted_at ?? row.updated_at ?? new Date(0).toISOString(),
+      deleted_by: row.deleted_by ?? null,
+      descendant_count: batch.length,
+    });
+  }
+
+  items.sort((a, b) => Date.parse(b.deleted_at) - Date.parse(a.deleted_at));
+  return items;
+}
+
+/**
+ * Permanently deletes top-level Trash items that were trashed more than `days` ago.
+ * Pages archived before Trash existed (no `deleted_at`) are never purged automatically.
+ */
+export async function purgeExpiredTrash(
+  days: number = TRASH_RETENTION_DAYS,
+  db?: WorkspaceClient,
+  now: Date = new Date()
+): Promise<number> {
+  const client = resolveDb(db);
+  const cutoff = now.getTime() - days * 24 * 60 * 60 * 1000;
+  const rows = await loadPageTree(client);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+
+  let purged = 0;
+  for (const row of rows) {
+    if (!row.archived || !row.deleted_at) continue;
+    if (Date.parse(row.deleted_at) >= cutoff) continue;
+    const parent = row.parent_id ? byId.get(row.parent_id) : undefined;
+    if (parent && parent.archived && sameTrashBatch(parent, row)) continue;
+    await purgePage(row.id, client, 'system', { force: true });
+    purged += 1;
+  }
+  return purged;
 }
 
 export async function listBlocks(pageId: string, db?: WorkspaceClient): Promise<Block[]> {
   const client = resolveDb(db);
-  await requirePageExists(client, pageId);
+  await requireLivePage(client, pageId, 'read');
 
   const { data, error } = await client
     .from('blocks')
@@ -544,7 +901,7 @@ export async function addBlocks(
   }
 
   const client = resolveDb(db);
-  await requirePageExists(client, pageId);
+  await requireLivePage(client, pageId, 'write');
 
   if (blocks.length === 0) {
     return [];
@@ -634,6 +991,19 @@ export async function addBlocks(
   return inserted;
 }
 
+async function assertBlockPageWritable(client: WorkspaceDb, pageId: string | undefined): Promise<void> {
+  if (!pageId) return;
+  const { data, error } = await client
+    .from('pages')
+    .select('id, archived')
+    .eq('id', pageId)
+    .maybeSingle();
+  assertNoDbError(error, 'Failed to load block page');
+  if (data) {
+    assertPageNotTrashed(data as Pick<Page, 'archived'>, 'write');
+  }
+}
+
 export async function updateBlock(
   blockId: string,
   patch: { type?: BlockType; content?: unknown; position?: number },
@@ -652,6 +1022,7 @@ export async function updateBlock(
   }
 
   const existing = existingData as Block;
+  await assertBlockPageWritable(client, existing.page_id);
   const nextType = patch.type ?? existing.type;
   const updates: Record<string, unknown> = {};
 
@@ -688,7 +1059,7 @@ export async function deleteBlock(blockId: string, db?: WorkspaceClient): Promis
   const client = resolveDb(db);
   const { data, error: fetchError } = await client
     .from('blocks')
-    .select('id')
+    .select('id, page_id')
     .eq('id', blockId)
     .maybeSingle();
 
@@ -696,6 +1067,7 @@ export async function deleteBlock(blockId: string, db?: WorkspaceClient): Promis
   if (!data) {
     throw new HttpError(404, 'Block not found', 'NOT_FOUND');
   }
+  await assertBlockPageWritable(client, (data as { page_id: string }).page_id);
 
   const { error } = await client.from('blocks').delete().eq('id', blockId);
   assertNoDbError(error, 'Failed to delete block');
@@ -711,6 +1083,7 @@ export async function reorderBlocks(
   }
 
   const client = resolveDb(db);
+  await requireLivePage(client, pageId, 'write');
   const existingBlocks = await listBlocks(pageId, client);
   const byId = new Map(existingBlocks.map((b) => [b.id, b]));
 
@@ -761,7 +1134,7 @@ export async function applyTemplate(
   db?: WorkspaceClient
 ): Promise<{ page: Page; blocks: Block[] }> {
   const client = resolveDb(db);
-  const template = await requirePageExists(client, templateId, 'Template not found');
+  const template = await requireLivePage(client, templateId, 'read', 'Template not found');
 
   const { data: tplBlocksData, error: tplBlocksError } = await client
     .from('blocks')
@@ -773,7 +1146,7 @@ export async function applyTemplate(
   const templateBlocks = (tplBlocksData ?? []) as Block[];
 
   const targetPage = target.page_id
-    ? await requirePageExists(client, target.page_id, 'Target page not found')
+    ? await requireLivePage(client, target.page_id, 'write', 'Target page not found')
     : await createPage(
         {
           title: target.title?.trim() || template.title || 'Untitled',
@@ -1017,7 +1390,19 @@ export async function listActivity(
   }
   const { data, error } = await query.order('created_at', { ascending: false });
   assertNoDbError(error, 'Failed to list activity log');
-  const rows = (data ?? []) as ActivityLogEntry[];
+  let rows = (data ?? []) as ActivityLogEntry[];
+
+  // Hide activity about pages that are currently in Trash.
+  const { data: trashed, error: trashError } = await client
+    .from('pages')
+    .select('id')
+    .eq('archived', true);
+  assertNoDbError(trashError, 'Failed to load trashed pages');
+  const trashedIds = new Set(((trashed ?? []) as Array<{ id: string }>).map((p) => p.id));
+  if (trashedIds.size > 0) {
+    rows = rows.filter((entry) => !trashedIds.has(entry.entity_id));
+  }
+
   const limit = typeof opts.limit === 'number' && opts.limit > 0 ? opts.limit : 50;
   return rows.slice(0, limit);
 }
@@ -1083,7 +1468,7 @@ export async function queryDatabaseItems(
   db?: WorkspaceClient
 ): Promise<{ database: Page; items: Page[] }> {
   const client = resolveDb(db);
-  const database = await requirePageExists(client, databaseId, 'Database page not found');
+  const database = await requireLivePage(client, databaseId, 'read', 'Database page not found');
 
   const { data, error } = await client
     .from('pages')
@@ -1154,7 +1539,7 @@ export async function createDatabaseItem(
   db?: WorkspaceClient
 ): Promise<{ page: Page; blocks: Block[] }> {
   const client = resolveDb(db);
-  const database = await requirePageExists(client, databaseId, 'Database page not found');
+  const database = await requireLivePage(client, databaseId, 'write', 'Database page not found');
   const schema = database.database_schema ?? { properties: [] };
   const validatedProps = validatePageProperties(schema, input.properties ?? {});
 
@@ -1195,7 +1580,7 @@ export async function updatePageProperties(
   db?: WorkspaceClient
 ): Promise<Page> {
   const client = resolveDb(db);
-  const existing = await requirePageExists(client, pageId);
+  const existing = await requireLivePage(client, pageId, 'write');
 
   let schema: DatabaseSchema = { properties: [] };
   if (existing.parent_id) {
@@ -1236,7 +1621,7 @@ export async function listDatabaseViews(
   db?: WorkspaceClient
 ): Promise<DatabaseView[]> {
   const client = resolveDb(db);
-  await requirePageExists(client, databaseId, 'Database page not found');
+  await requireLivePage(client, databaseId, 'read', 'Database page not found');
   const { data, error } = await client
     .from('database_views')
     .select('*')
@@ -1258,7 +1643,7 @@ export async function createDatabaseView(
   db?: WorkspaceClient
 ): Promise<DatabaseView> {
   const client = resolveDb(db);
-  await requirePageExists(client, databaseId, 'Database page not found');
+  await requireLivePage(client, databaseId, 'write', 'Database page not found');
 
   const viewType = input.view_type ?? 'table';
   if (!DATABASE_VIEW_TYPES.includes(viewType)) {
@@ -1298,6 +1683,7 @@ export async function updateDatabaseView(
   db?: WorkspaceClient
 ): Promise<DatabaseView> {
   const client = resolveDb(db);
+  await assertViewDatabaseWritable(client, viewId);
   const updates: Record<string, unknown> = {};
   if (patch.name !== undefined) updates.name = patch.name.trim() || 'View';
   if (patch.view_type !== undefined) {
@@ -1321,8 +1707,21 @@ export async function updateDatabaseView(
   return data as DatabaseView;
 }
 
+async function assertViewDatabaseWritable(client: WorkspaceDb, viewId: string): Promise<void> {
+  const { data, error } = await client
+    .from('database_views')
+    .select('id, database_id')
+    .eq('id', viewId)
+    .maybeSingle();
+  assertNoDbError(error, 'Failed to load database view');
+  if (data) {
+    await assertBlockPageWritable(client, (data as { database_id: string }).database_id);
+  }
+}
+
 export async function deleteDatabaseView(viewId: string, db?: WorkspaceClient): Promise<void> {
   const client = resolveDb(db);
+  await assertViewDatabaseWritable(client, viewId);
   const { error } = await client.from('database_views').delete().eq('id', viewId);
   assertNoDbError(error, 'Failed to delete database view');
 }
@@ -1342,6 +1741,7 @@ export async function migrateKanbanBlockToDatabase(
   assertNoDbError(error, 'Failed to fetch kanban block');
   if (!blk) throw new HttpError(404, 'Block not found', 'NOT_FOUND');
   const block = blk as Block;
+  await assertBlockPageWritable(client, block.page_id);
   if (block.type !== 'kanban') {
     throw new HttpError(400, 'Block is not a kanban board', 'VALIDATION_ERROR');
   }

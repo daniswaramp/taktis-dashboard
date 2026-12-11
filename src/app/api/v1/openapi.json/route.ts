@@ -42,11 +42,28 @@ const OPENAPI_SPEC = {
           title: { type: 'string' },
           icon: { type: ['string', 'null'] },
           is_template: { type: 'boolean' },
-          archived: { type: 'boolean' },
+          archived: { type: 'boolean', description: 'True while the page is in Trash.' },
+          deleted_at: { type: ['string', 'null'], format: 'date-time', description: 'When the page was moved to Trash.' },
+          deleted_by: { type: ['string', 'null'] },
           position: { type: 'number' },
           created_by: { type: ['string', 'null'] },
           created_at: { type: 'string', format: 'date-time' },
           updated_at: { type: 'string', format: 'date-time' },
+        },
+      },
+      TrashItem: {
+        type: 'object',
+        required: ['id', 'title', 'deleted_at', 'descendant_count'],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          title: { type: 'string' },
+          icon: { type: ['string', 'null'] },
+          is_database: { type: 'boolean' },
+          parent_id: { type: ['string', 'null'], format: 'uuid' },
+          parent_title: { type: ['string', 'null'], description: 'Title of the page it was in before it was trashed.' },
+          deleted_at: { type: 'string', format: 'date-time' },
+          deleted_by: { type: ['string', 'null'] },
+          descendant_count: { type: 'integer', description: 'Sub-pages trashed together with this item.' },
         },
       },
       BlockType: {
@@ -243,6 +260,8 @@ const OPENAPI_SPEC = {
       parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
       get: {
         summary: 'Get a page with its ordered blocks and linked files',
+        description: 'Returns 404 (code PAGE_IN_TRASH) for a page in Trash unless include_trashed=true.',
+        parameters: [{ name: 'include_trashed', in: 'query', schema: { type: 'boolean' } }],
         responses: {
           '200': {
             description: 'Page bundle',
@@ -293,11 +312,87 @@ const OPENAPI_SPEC = {
         },
       },
       delete: {
-        summary: 'Delete a page',
+        summary: 'Move a page and its sub-pages to Trash',
+        description:
+          'Soft delete: the page stays recoverable for 30 days (see /api/v1/trash). Returns 409 (code PAGE_IN_TRASH) if it is already in Trash.',
         responses: {
           '200': {
-            description: 'Deleted',
-            content: { 'application/json': { schema: { type: 'object', properties: { ok: { type: 'boolean' } } } } },
+            description: 'Moved to Trash',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    ok: { type: 'boolean' },
+                    trashed: { type: 'boolean' },
+                    message: { type: 'string' },
+                    deleted_at: { type: 'string', format: 'date-time' },
+                    trashed_count: { type: 'integer' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/v1/trash': {
+      get: {
+        summary: 'List top-level items in Trash, newest first',
+        description: 'Items in Trash for over 30 days are permanently deleted when the list is read.',
+        parameters: [{ name: 'query', in: 'query', schema: { type: 'string' }, description: 'Filter by title.' }],
+        responses: {
+          '200': {
+            description: 'Trash items',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { items: { type: 'array', items: { $ref: '#/components/schemas/TrashItem' } } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/v1/trash/{id}': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      delete: {
+        summary: 'Permanently delete a page that is in Trash',
+        description: 'Cannot be undone. Returns 409 (code NOT_IN_TRASH) if the page is not in Trash.',
+        responses: {
+          '200': {
+            description: 'Deleted permanently',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    ok: { type: 'boolean' },
+                    deleted_permanently: { type: 'boolean' },
+                    purged_count: { type: 'integer' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/v1/trash/{id}/restore': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: {
+        summary: 'Restore a page and the sub-pages trashed with it',
+        description: 'If the original parent is still in Trash the page is restored to the top level.',
+        responses: {
+          '200': {
+            description: 'Restored page',
+            content: {
+              'application/json': {
+                schema: { type: 'object', properties: { page: { $ref: '#/components/schemas/Page' } } },
+              },
+            },
           },
         },
       },

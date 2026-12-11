@@ -192,7 +192,10 @@ interface PageEditorProps {
   onFilesUpdated: (nextFiles: FileRecord[]) => void;
   onSelectPage: (pageId: string) => void;
   onCreateSubPage: (parentId: string) => Promise<void>;
+  /** Moves the page to Trash (no confirmation; the shell offers Undo). */
   onDeletePage: (pageId: string) => Promise<void>;
+  /** True while the page is in Trash: everything is shown but nothing can be edited. */
+  readOnly?: boolean;
   onReloadPage: () => Promise<void>;
   onPagesRefresh: () => void;
   onDirtyBlockChange: (blockId: string, dirty: boolean) => void;
@@ -212,6 +215,7 @@ export function PageEditor({
   onSelectPage,
   onCreateSubPage,
   onDeletePage,
+  readOnly = false,
   onReloadPage,
   onPagesRefresh,
   onDirtyBlockChange,
@@ -223,7 +227,6 @@ export function PageEditor({
     blockId: string;
     deleteTriggerBlock: boolean;
   } | null>(null);
-  const [confirmDeletePage, setConfirmDeletePage] = useState(false);
   const [pageDropActive, setPageDropActive] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -259,7 +262,6 @@ export function PageEditor({
     setSaveStatus('idle');
     setSlashState(null);
     setTemplatePicker(null);
-    setConfirmDeletePage(false);
     setErrorBanner(null);
 
     try {
@@ -1167,6 +1169,10 @@ export function PageEditor({
   return (
     <div
       onDragOverCapture={(e) => {
+        if (readOnly) {
+          if (hasDraggedFiles(e)) e.preventDefault();
+          return;
+        }
         if (hasDraggedFiles(e)) {
           e.preventDefault();
           e.stopPropagation();
@@ -1179,6 +1185,10 @@ export function PageEditor({
         }
       }}
       onDropCapture={(e) => {
+        if (readOnly) {
+          if (hasDraggedFiles(e)) e.preventDefault();
+          return;
+        }
         if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
           e.preventDefault();
           e.stopPropagation();
@@ -1189,6 +1199,7 @@ export function PageEditor({
       className="relative min-h-full w-full"
     >
       <div
+        {...(readOnly ? { inert: true, 'aria-readonly': true } : {})}
         className={`relative mx-auto flex min-h-full w-full flex-col py-8 transition-[max-width,padding] duration-150 ${
           fullWidth ? 'max-w-none px-4 sm:px-8' : 'max-w-4xl px-6 sm:px-12'
         }`}
@@ -1249,6 +1260,7 @@ export function PageEditor({
           </span>
         </div>
 
+        {!readOnly && (
         <div className="flex flex-wrap items-center gap-1.5">
           {saveStatus === 'saving' && (
             <span className="text-[11px] text-fg-tertiary">Saving…</span>
@@ -1297,33 +1309,16 @@ export function PageEditor({
               + Sub-page
             </button>
           )}
-          {confirmDeletePage ? (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => void onDeletePage(page.id)}
-                className="rounded bg-danger px-2.5 py-1 text-xs font-medium text-on-danger hover:bg-danger/90"
-              >
-                Confirm delete
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDeletePage(false)}
-                className="rounded border border-line bg-surface px-2 py-1 text-xs text-fg-secondary hover:bg-hover"
-              >
-                Cancel
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setConfirmDeletePage(true)}
-              className="rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-danger-fg hover:border-danger/30 hover:bg-danger-subtle"
-            >
-              Delete
-            </button>
-          )}
+          <button
+            type="button"
+            title="Move to Trash"
+            onClick={() => void onDeletePage(page.id)}
+            className="rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-danger-fg hover:border-danger/30 hover:bg-danger-subtle"
+          >
+            Delete
+          </button>
         </div>
+        )}
       </div>
 
       <div className="mb-6 flex items-center gap-3 border-b border-line pb-4">

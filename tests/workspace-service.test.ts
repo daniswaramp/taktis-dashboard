@@ -485,7 +485,6 @@ describe('workspace service: blocks, templates, reminders & search', () => {
     const { db } = createFakeDb();
     const activePage = await createPage({ title: 'Tasks', actor: 'u' }, db);
     const archivedPage = await createPage({ title: 'Archived Tasks', actor: 'u' }, db);
-    await updatePage(archivedPage.id, { archived: true }, db);
 
     await addBlocks(
       activePage.id,
@@ -504,6 +503,7 @@ describe('workspace service: blocks, templates, reminders & search', () => {
       'u',
       db
     );
+    await updatePage(archivedPage.id, { archived: true }, db);
 
     const openReminders = await listReminders({ completed: false }, db);
     assert.deepEqual(
@@ -527,7 +527,6 @@ describe('workspace service: blocks, templates, reminders & search', () => {
     const p1 = await createPage({ title: 'Architecture Roadmap', actor: 'u' }, db);
     const p2 = await createPage({ title: 'Groceries', actor: 'u' }, db);
     const archived = await createPage({ title: 'Roadmap Archive', actor: 'u' }, db);
-    await updatePage(archived.id, { archived: true }, db);
 
     await addBlocks(
       p2.id,
@@ -544,6 +543,7 @@ describe('workspace service: blocks, templates, reminders & search', () => {
       'u',
       db
     );
+    await updatePage(archived.id, { archived: true }, db);
 
     tables.files.push(
       {

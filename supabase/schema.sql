@@ -21,6 +21,10 @@ alter table public.pages add column if not exists is_database boolean not null d
 alter table public.pages add column if not exists database_schema jsonb not null default '{"properties":[]}'::jsonb;
 alter table public.pages add column if not exists properties jsonb not null default '{}'::jsonb;
 alter table public.pages add column if not exists updated_by text;
+-- Trash: `archived = true` means "in Trash". Every page trashed in one action shares `deleted_at`,
+-- so restoring a page brings back exactly the sub-pages that were trashed with it.
+alter table public.pages add column if not exists deleted_at timestamptz;
+alter table public.pages add column if not exists deleted_by text;
 
 create table if not exists public.blocks (
   id uuid primary key default gen_random_uuid(),
@@ -123,6 +127,7 @@ create table if not exists public.allowed_emails (
 create index if not exists blocks_page_pos_idx on public.blocks (page_id, position);
 create index if not exists blocks_type_idx on public.blocks (type);
 create index if not exists pages_parent_pos_idx on public.pages (parent_id, position);
+create index if not exists pages_archived_deleted_at_idx on public.pages (archived, deleted_at);
 create index if not exists pages_properties_gin_idx on public.pages using gin (properties);
 create index if not exists database_views_db_pos_idx on public.database_views (database_id, position);
 create index if not exists activity_log_entity_idx on public.activity_log (entity_id, created_at desc);

@@ -19,7 +19,9 @@ export async function GET(req: Request, context: RouteContext): Promise<Response
   try {
     await requireAuth(req);
     const { id } = await context.params;
-    const result = await getPageWithBlocks(id);
+    // The web app opens trashed pages read-only; agents get a 404 unless they opt in.
+    const includeTrashed = new URL(req.url).searchParams.get('include_trashed') === 'true';
+    const result = await getPageWithBlocks(id, undefined, { includeTrashed });
     return Response.json(result);
   } catch (err) {
     return jsonError(err);
@@ -65,10 +67,16 @@ export async function PATCH(req: Request, context: RouteContext): Promise<Respon
 
 export async function DELETE(req: Request, context: RouteContext): Promise<Response> {
   try {
-    await requireAuth(req);
+    const auth = await requireAuth(req);
     const { id } = await context.params;
-    await deletePage(id);
-    return Response.json({ ok: true });
+    const result = await deletePage(id, undefined, auth.actor);
+    return Response.json({
+      ok: true,
+      trashed: true,
+      message: 'Moved to Trash. Restore it with POST /api/v1/trash/{id}/restore.',
+      deleted_at: result.deleted_at,
+      trashed_count: result.trashed_count,
+    });
   } catch (err) {
     return jsonError(err);
   }

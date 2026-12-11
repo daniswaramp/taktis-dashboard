@@ -125,12 +125,31 @@ export interface Page {
   is_database?: boolean;
   database_schema?: DatabaseSchema;
   properties?: Record<string, unknown>;
+  /** True while the page is in Trash (soft deleted). */
   archived: boolean;
+  /** When the page was moved to Trash; shared by every page trashed in the same action. */
+  deleted_at?: string | null;
+  deleted_by?: string | null;
   position: number;
   created_by: string | null;
   updated_by?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** A top-level item shown in the Trash list (its sub-pages are restored with it). */
+export interface TrashItem {
+  id: string;
+  title: string;
+  icon: string | null;
+  is_database: boolean;
+  parent_id: string | null;
+  /** Title of the page it was in before it was trashed, or null for a top-level page. */
+  parent_title: string | null;
+  deleted_at: string;
+  deleted_by: string | null;
+  /** Number of sub-pages that were trashed together with this item. */
+  descendant_count: number;
 }
 
 export interface Block {

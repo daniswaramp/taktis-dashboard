@@ -188,7 +188,33 @@ export async function listFiles(
 
   const { data, error } = await query.order('created_at', { ascending: false });
   assertNoDbError(error, 'Failed to list files');
-  return (data ?? []) as FileRecord[];
+  const files = (data ?? []) as FileRecord[];
+  return excludeFilesOfTrashedPages(client, files);
+}
+
+/**
+ * Drops files that belong to a page in Trash. Best-effort: when the pages table cannot be
+ * queried the list is returned unchanged.
+ */
+async function excludeFilesOfTrashedPages(
+  client: FilesDb,
+  files: FileRecord[]
+): Promise<FileRecord[]> {
+  const pageIds = Array.from(
+    new Set(files.map((f) => f.page_id).filter((id): id is string => typeof id === 'string'))
+  );
+  if (pageIds.length === 0) return files;
+  try {
+    const { data, error } = await client
+      .from('pages')
+      .select('id')
+      .eq('archived', true);
+    if (error || !Array.isArray(data)) return files;
+    const trashed = new Set((data as Array<{ id: string }>).map((p) => p.id));
+    return trashed.size === 0 ? files : files.filter((f) => !f.page_id || !trashed.has(f.page_id));
+  } catch {
+    return files;
+  }
 }
 
 /**

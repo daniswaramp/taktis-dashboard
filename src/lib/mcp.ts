@@ -38,8 +38,11 @@ import {
   listActivity,
   listPages,
   listReminders,
+  listTrash,
+  purgePage,
   queryDatabaseItems,
   reorderBlocks,
+  restorePage,
   searchWorkspace,
   updateBlock,
   updatePage,
@@ -113,7 +116,11 @@ export interface McpServices {
   createPage?: typeof createPage;
   createPagesBulk?: typeof createPagesBulk;
   updatePage?: typeof updatePage;
-  deletePage?: typeof deletePage;
+  /** Moves the page to Trash. The return value is ignored. */
+  deletePage?: (pageId: string, db?: undefined, actor?: string) => Promise<unknown>;
+  listTrash?: typeof listTrash;
+  restorePage?: typeof restorePage;
+  purgePage?: typeof purgePage;
   addBlocks?: typeof addBlocks;
   updateBlock?: typeof updateBlock;
   deleteBlock?: typeof deleteBlock;
@@ -200,7 +207,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'update_page',
-    description: 'Update page metadata (title, icon, parent_id, template/archived status, position).',
+    description: 'Update page metadata (title, icon, parent_id, template/archived status, position). Setting archived=true moves the page to Trash; archived=false restores it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -217,7 +224,43 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'delete_page',
-    description: 'Delete a page and its cascading child pages and blocks.',
+    description:
+      'Move a page and its child pages to Trash (recoverable for 30 days with restore_page). Use delete_page_permanently to erase it for good.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string' },
+      },
+      required: ['page_id'],
+    },
+  },
+  {
+    name: 'list_trash',
+    description:
+      'List top-level pages in Trash, newest first, with title, deleted_at, deleted_by and the page they were in. Pages in Trash for over 30 days are deleted automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Only items whose title contains this text.' },
+      },
+    },
+  },
+  {
+    name: 'restore_page',
+    description:
+      'Restore a page from Trash together with the sub-pages trashed with it. If its parent is still in Trash it is restored to the top level.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string' },
+      },
+      required: ['page_id'],
+    },
+  },
+  {
+    name: 'delete_page_permanently',
+    description:
+      'Permanently delete a page that is in Trash, with its sub-pages and blocks. This cannot be undone.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -614,6 +657,9 @@ function resolveServices(overrides?: McpServices): ResolvedMcpServices {
     createPagesBulk: overrides?.createPagesBulk ?? createPagesBulk,
     updatePage: overrides?.updatePage ?? updatePage,
     deletePage: overrides?.deletePage ?? deletePage,
+    listTrash: overrides?.listTrash ?? listTrash,
+    restorePage: overrides?.restorePage ?? restorePage,
+    purgePage: overrides?.purgePage ?? purgePage,
     addBlocks: overrides?.addBlocks ?? addBlocks,
     updateBlock: overrides?.updateBlock ?? updateBlock,
     deleteBlock: overrides?.deleteBlock ?? deleteBlock,
@@ -741,9 +787,27 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     return { page };
   },
 
-  delete_page: async (args, _auth, services) => {
+  delete_page: async (args, auth, services) => {
     const pageId = requiredNonEmptyString(args, 'page_id');
-    await services.deletePage(pageId);
+    await services.deletePage(pageId, undefined, auth.actor);
+    return { ok: true };
+  },
+
+  list_trash: async (args, _auth, services) => {
+    const query = optionalString(args, 'query');
+    const items = await services.listTrash({ query });
+    return { items };
+  },
+
+  restore_page: async (args, auth, services) => {
+    const pageId = requiredNonEmptyString(args, 'page_id');
+    const page = await services.restorePage(pageId, undefined, auth.actor);
+    return { page };
+  },
+
+  delete_page_permanently: async (args, auth, services) => {
+    const pageId = requiredNonEmptyString(args, 'page_id');
+    await services.purgePage(pageId, undefined, auth.actor);
     return { ok: true };
   },
 

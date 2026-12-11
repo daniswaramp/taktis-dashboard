@@ -102,7 +102,7 @@ describe('MCP protocol lifecycle & discovery', () => {
     assert.equal(res, null);
   });
 
-  it('tools/list returns all 23 tools with valid JSON schemas', async () => {
+  it('tools/list returns all 26 tools with valid JSON schemas', async () => {
     const expectedNames = [
       'list_pages',
       'get_page',
@@ -110,6 +110,9 @@ describe('MCP protocol lifecycle & discovery', () => {
       'create_pages_bulk',
       'update_page',
       'delete_page',
+      'list_trash',
+      'restore_page',
+      'delete_page_permanently',
       'add_blocks',
       'update_block',
       'delete_block',
@@ -129,7 +132,7 @@ describe('MCP protocol lifecycle & discovery', () => {
       'list_activity',
     ];
 
-    assert.equal(MCP_TOOLS.length, 23);
+    assert.equal(MCP_TOOLS.length, 26);
 
     const res = await handleMcpRequest(
       { jsonrpc: '2.0', id: 2, method: 'tools/list' },
@@ -137,7 +140,7 @@ describe('MCP protocol lifecycle & discovery', () => {
     );
     assert.ok(res && 'result' in res);
     const { tools } = res.result as { tools: typeof MCP_TOOLS };
-    assert.equal(tools.length, 23);
+    assert.equal(tools.length, 26);
     assert.deepEqual(
       tools.map((t) => t.name),
       expectedNames
