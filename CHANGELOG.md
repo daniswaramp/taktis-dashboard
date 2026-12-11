@@ -11,8 +11,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - **Annotation color palette:** 10 named colors (default, gray, brown, orange, yellow, green, blue, purple, pink, red), each with a text and background variable for light and dark (`--color-text-red`, `--color-bg-red`, ...), exposed as Tailwind utilities (`text-ann-red`, `bg-ann-red-bg`). All text/background pairs meet 4.5:1 contrast.
 - **Tailwind utilities for tokens:** `bg-bg`, `bg-sidebar`, `bg-surface`, `text-fg`, `text-fg-secondary`, `text-fg-tertiary`, `border-line`, `bg-hover`, `bg-accent`, `text-danger-fg`, `bg-danger-subtle`, `bg-code`, and more, via `@theme inline`. Default font stacks for sans, serif and mono.
 - **Design token enforcement test:** `tests/design-tokens.test.ts` fails on raw Tailwind palette classes (`text-neutral-500`, `bg-red-50`, ...) and arbitrary hex colors (`bg-[#2383E2]`) in `src/components` and `src/app`.
+- **Workspace switcher:** the sidebar header is now the Taktis mark, the workspace name and a chevron (`src/components/WorkspaceSwitcher.tsx`). It opens a keyboard-accessible menu (`role="menu"`, arrow keys, Home/End, Esc returns focus, click outside closes) with the signed-in email, Settings, a Light / Dark / System theme choice, Import from Notion and Log out. The duplicated email and sign-out row at the bottom of the sidebar was removed.
+- **Flash-free theme on every page:** `light`, `dark` or `system` (default), stored in `localStorage` key `taktis-theme` (old `light`/`dark` values still work). An inline script in the root layout `<head>` sets `html.dark` before first paint and follows OS changes while on `system`. `/login` and `/oauth/authorize` now respect the theme. Shared helpers live in `src/lib/theme.ts`.
+- **Logo assets:** `public/taktis-logo-dark.svg` (same artwork, navy recolored to near-white, teal lightened), plus a symbol-only `taktis-mark.svg` and `taktis-mark-dark.svg`. New `TaktisLogo` component (`src/components/ui/TaktisLogo.tsx`) shows the right variant per theme with CSS only.
+- Tests for the theme resolver, the boot script and the logo assets (`tests/theme.test.ts`, `tests/logo-assets.test.ts`).
 
 ### Changed
+- The tab icon is now the Taktis mark (light and dark variants by OS color scheme) instead of the wide wordmark.
+- `--text-secondary` in light mode is now `#706f6b` (was `#787774`) so secondary text reaches 5.03:1 on white and 4.69:1 on the sidebar background.
+- Theme state is no longer toggled on `<body>`; `html.dark` is the single source of truth and the `body.dark` selectors were removed from `globals.css`.
 - Replaced hardcoded palette classes and hex literals across the workspace shell, page editor, kanban block, database views, file block, import modal, icon picker, markdown renderer, and the login, OAuth and error screens with token utilities. No layout or behavior changes.
 - Database select/status option badges now use the annotation palette; legacy option colors (`neutral`, `amber`, `emerald`, `rose`) are aliased to gray, yellow, green and red.
 - Legacy `--n-*` variables and `.n-*` helper classes are now aliases of the new tokens.
@@ -20,7 +27,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 - **Dark mode:** added `@custom-variant dark (&:where(.dark, .dark *))` so Tailwind's `dark:` variant follows the `dark` class on `<html>` instead of the OS `prefers-color-scheme`. The page editor, kanban block, modals and forms previously rendered light colors on a dark page.
-- The Taktis logo stays legible in dark mode.
+- The Taktis logo stays legible in dark mode (now via dedicated dark artwork instead of a CSS `invert` filter).
+- The workspace no longer flashes light before switching to dark on load.
 
 ## [1.1.0] - 2026-12-08
 

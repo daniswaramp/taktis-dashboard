@@ -16,7 +16,6 @@ import {
   KeyRound,
   LayoutTemplate,
   Lock,
-  LogOut,
   Menu,
   Moon,
   PanelLeft,
@@ -31,6 +30,9 @@ import {
   X,
 } from 'lucide-react';
 import { getBrowserClient } from '@/lib/supabase-browser';
+import { TaktisLogo } from './ui/TaktisLogo';
+import { useTheme } from './ui/useTheme';
+import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import {
   isTextEditableFile,
   type ActivityLogEntry,
@@ -158,7 +160,7 @@ export function UnauthorizedScreen({ email }: { email?: string | null }) {
   return (
     <main className="n-surface flex min-h-screen items-center justify-center p-6">
       <div className="n-border n-surface w-full max-w-md rounded-xl border p-8 shadow-sm">
-        <img src="/taktis-logo.svg" alt="Taktis" className="h-7 w-auto dark:hue-rotate-180 dark:invert" />
+        <TaktisLogo height={28} />
         <h1 className="mt-3 text-xl font-semibold">Access denied</h1>
         <p className="n-muted mt-2 text-sm">
           Access denied: email{email ? ` (${email})` : ''} is not in the workspace allowlist.
@@ -190,7 +192,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
+  const { resolved: resolvedTheme, setTheme } = useTheme();
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -251,10 +253,6 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     if (typeof window !== 'undefined') {
       setOrigin(window.location.origin);
       try {
-        const savedTheme = window.localStorage.getItem('taktis-theme');
-        if (savedTheme === 'dark') {
-          setDarkMode(true);
-        }
         const savedSidebarW = Number(window.localStorage.getItem('sb:sidebar-width'));
         if (Number.isFinite(savedSidebarW) && savedSidebarW >= 180 && savedSidebarW <= 480) {
           setSidebarWidth(savedSidebarW);
@@ -272,34 +270,30 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.title = activePage?.title ? `${activePage.title} · Taktis` : 'Taktis Second Brain';
-    let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']");
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'icon';
-      document.head.appendChild(link);
+    let links = Array.from(document.querySelectorAll<HTMLLinkElement>("link[rel~='icon']"));
+    if (links.length === 0) {
+      const created = document.createElement('link');
+      created.rel = 'icon';
+      created.href = '/taktis-mark.svg';
+      document.head.appendChild(created);
+      links = [created];
     }
     const icon = activePage?.icon?.trim();
-    if (!icon) {
-      link.href = '/taktis-logo.svg';
-    } else if (isIconImageUrl(icon)) {
-      link.href = icon;
-    } else {
+    let customHref: string | null = null;
+    if (icon && isIconImageUrl(icon)) {
+      customHref = icon;
+    } else if (icon) {
       const safeEmoji = icon.replace(/[<>&"']/g, '');
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><text y="50%" x="50%" dominant-baseline="central" text-anchor="middle" font-size="48">${safeEmoji}</text></svg>`;
-      link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+      customHref = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    }
+    // The layout ships light/dark mark icons (media-scoped); remember each default
+    // so clearing a page icon restores it.
+    for (const link of links) {
+      if (!link.dataset.defaultHref) link.dataset.defaultHref = link.getAttribute('href') ?? '/taktis-mark.svg';
+      link.href = customHref ?? link.dataset.defaultHref;
     }
   }, [activePage?.id, activePage?.title, activePage?.icon]);
-
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    document.documentElement.classList.toggle('dark', darkMode);
-    document.body.classList.toggle('dark', darkMode);
-    try {
-      window.localStorage.setItem('taktis-theme', darkMode ? 'dark' : 'light');
-    } catch {
-      // Ignore storage restrictions.
-    }
-  }, [darkMode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1094,16 +1088,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           className="hidden md:block absolute right-0 top-0 bottom-0 z-10 w-1.5 cursor-col-resize hover:bg-accent/40 transition-colors"
         />
         <div className="flex items-center justify-between px-3 py-2.5">
-          <button
-            type="button"
-            onClick={() => setCmdOpen(true)}
-            className="btn-press n-hover flex min-w-0 items-center gap-2 rounded-[4px] px-1.5 py-1 text-left text-[13.5px] font-medium"
-          >
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] bg-brand text-[11px] font-semibold text-on-brand">
-              T
-            </span>
-            <span className="truncate">Taktis</span>
-          </button>
+          <WorkspaceSwitcher
+            userEmail={userEmail}
+            onOpenSettings={() => void openApiKeysModal('keys')}
+            onImportFromNotion={() => setNotionImportOpen(true)}
+            onSignOut={() => void handleSignOut()}
+          />
           <div className="flex items-center gap-0.5">
             <button
               type="button"
@@ -1376,24 +1366,12 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           </button>
           <button
             type="button"
-            onClick={() => setDarkMode((prev) => !prev)}
+            onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
             className="btn-press n-muted n-hover flex w-full items-center gap-2.5 rounded-[4px] px-2 py-[5px]"
           >
-            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            <span>{darkMode ? 'Light mode' : 'Dark mode'}</span>
+            {resolvedTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            <span>{resolvedTheme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
           </button>
-          <div className="flex items-center justify-between px-2 pt-1">
-            <span className="n-muted truncate text-[11px]">{userEmail}</span>
-            <button
-              type="button"
-              onClick={() => void handleSignOut()}
-              title="Sign out"
-              aria-label="Sign out"
-              className="btn-press n-muted n-hover rounded-[4px] p-1"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
-          </div>
         </div>
       </aside>
 

@@ -1,12 +1,11 @@
 @import "tailwindcss";
 
-/* Dark mode is class-based: the theme toggle adds `dark` to <html> (and <body>).
-   Tailwind's `dark:` variant follows the same class instead of the OS setting. */
+/* Dark mode is class-based: the theme helper (src/lib/theme.ts) and the inline boot
+   script in layout.tsx toggle `dark` on <html>. Tailwind's `dark:` variant follows the same class instead of the OS setting. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ------------------------------------------------------------------
-   Design tokens. Light values live on :root, dark overrides on html.dark
-   (body.dark is kept working for the legacy toggle that sets both).
+   Design tokens. Light values live on :root, dark overrides on html.dark.
    ------------------------------------------------------------------ */
 :root {
   color-scheme: light;
@@ -15,7 +14,7 @@
   --bg-sidebar: #f7f7f5;
   --surface: #ffffff;
   --text: #37352f;
-  --text-secondary: #787774;
+  --text-secondary: #706f6b;
   --text-tertiary: rgba(55, 53, 47, 0.45);
   --border: rgba(55, 53, 47, 0.09);
   --border-strong: rgba(55, 53, 47, 0.16);
@@ -75,8 +74,7 @@
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
-html.dark,
-body.dark {
+html.dark {
   color-scheme: dark;
 
   --bg: #191919;
@@ -132,10 +130,8 @@ body.dark {
   --color-bg-red: #4a2826;
 }
 
-/* Legacy --n-* aliases (kept so older helpers keep working). Declared on body
-   too so a `body.dark` override of the source tokens is picked up. */
-:root,
-body {
+/* Legacy --n-* aliases (kept so older helpers keep working). */
+:root {
   --n-bg: var(--bg);
   --n-sidebar: var(--bg-sidebar);
   --n-text: var(--text);

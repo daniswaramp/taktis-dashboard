@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { TaktisLogo } from '@/components/ui/TaktisLogo';
 
 function OAuthAuthorizeContent() {
   const params = useSearchParams();
@@ -63,6 +64,7 @@ function OAuthAuthorizeContent() {
   return (
     <main className="flex min-h-screen items-center justify-center bg-sidebar p-4">
       <div className="w-full max-w-md rounded-xl border border-line bg-surface p-6 shadow-sm">
+        <TaktisLogo height={32} className="mb-4" />
         <p className="text-xs font-semibold uppercase tracking-wider text-fg-tertiary">
           TAKTIS Workspace · MCP OAuth
         </p>

@@ -3,6 +3,7 @@
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { getBrowserClient } from '@/lib/supabase-browser';
+import { TaktisLogo } from '@/components/ui/TaktisLogo';
 
 function resolveSafeNextPath(rawNext: string | null): string {
   if (!rawNext) return '/';
@@ -52,11 +53,7 @@ function LoginForm() {
     <main className="flex min-h-screen items-center justify-center bg-sidebar p-6">
       <div className="w-full max-w-sm rounded-xl border border-line bg-surface p-7 shadow-sm">
         <div className="mb-6">
-          <img
-            src="/taktis-logo.svg"
-            alt="Taktis"
-            className="h-9 w-auto dark:hue-rotate-180 dark:invert"
-          />
+          <TaktisLogo height={36} className="-ml-1" />
           <p className="mt-3 text-xs font-semibold uppercase tracking-wider text-fg-tertiary">
             Private Workspace
           </p>
