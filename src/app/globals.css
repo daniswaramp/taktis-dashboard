@@ -20,10 +20,10 @@
   --border-strong: rgba(55, 53, 47, 0.16);
   --hover: rgba(55, 53, 47, 0.06);
   --active: rgba(55, 53, 47, 0.08);
-  --accent: #2383e2;
-  --accent-hover: #1b6ec2;
+  --accent: #0c2c49;
+  --accent-hover: #16406a;
   --on-accent: #ffffff;
-  --selection: rgba(35, 131, 226, 0.28);
+  --selection: rgba(12, 44, 73, 0.18);
   --brand: #0c2c49;
   --on-brand: #ffffff;
   --scrim: #000000;
@@ -87,10 +87,10 @@ html.dark {
   --border-strong: rgba(255, 255, 255, 0.16);
   --hover: rgba(255, 255, 255, 0.055);
   --active: rgba(255, 255, 255, 0.08);
-  --accent: #2383e2;
-  --accent-hover: #3a92ec;
-  --on-accent: #ffffff;
-  --selection: rgba(35, 131, 226, 0.35);
+  --accent: #8db3dc;
+  --accent-hover: #a5c4e5;
+  --on-accent: #0c2c49;
+  --selection: rgba(141, 179, 220, 0.28);
   --brand: #ffffff;
   --on-brand: #0c2c49;
 
