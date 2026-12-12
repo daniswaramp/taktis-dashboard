@@ -41,6 +41,9 @@ const OPENAPI_SPEC = {
           parent_id: { type: ['string', 'null'], format: 'uuid' },
           title: { type: 'string' },
           icon: { type: ['string', 'null'] },
+          cover_url: { type: ['string', 'null'] },
+          cover_position: { type: 'number' },
+          page_settings: { type: 'object', additionalProperties: true },
           is_template: { type: 'boolean' },
           archived: { type: 'boolean', description: 'True while the page is in Trash.' },
           deleted_at: { type: ['string', 'null'], format: 'date-time', description: 'When the page was moved to Trash.' },
@@ -64,6 +67,9 @@ const OPENAPI_SPEC = {
           id: { type: 'string', format: 'uuid' },
           title: { type: 'string' },
           icon: { type: ['string', 'null'] },
+          cover_url: { type: ['string', 'null'] },
+          cover_position: { type: 'number' },
+          page_settings: { type: 'object', additionalProperties: true },
           is_database: { type: 'boolean' },
           parent_id: { type: ['string', 'null'], format: 'uuid' },
           parent_title: { type: ['string', 'null'], description: 'Title of the page it was in before it was trashed.' },
@@ -85,6 +91,7 @@ const OPENAPI_SPEC = {
           type: { $ref: '#/components/schemas/BlockType' },
           position: { type: 'number' },
           content: { type: 'object', additionalProperties: true },
+          rich_text: { type: 'array', nullable: true, items: { type: 'object', additionalProperties: true } },
           created_at: { type: 'string', format: 'date-time' },
           updated_at: { type: 'string', format: 'date-time' },
         },
@@ -93,8 +100,10 @@ const OPENAPI_SPEC = {
         type: 'object',
         required: ['type'],
         properties: {
+          id: { type: 'string', format: 'uuid' },
           type: { $ref: '#/components/schemas/BlockType' },
           content: { type: 'object', additionalProperties: true },
+          rich_text: { type: 'array', nullable: true, items: { type: 'object', additionalProperties: true } },
           position: { type: 'number' },
         },
       },
@@ -105,6 +114,9 @@ const OPENAPI_SPEC = {
           parent_id: { type: ['string', 'null'], format: 'uuid' },
           title: { type: 'string' },
           icon: { type: ['string', 'null'] },
+          cover_url: { type: ['string', 'null'] },
+          cover_position: { type: 'number' },
+          page_settings: { type: 'object', additionalProperties: true },
           is_template: { type: 'boolean' },
           position: { type: 'number' },
           blocks: {
@@ -448,6 +460,51 @@ const OPENAPI_SPEC = {
         responses: {
           '201': {
             description: 'Created blocks',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { blocks: { type: 'array', items: { $ref: '#/components/schemas/Block' } } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/api/v1/pages/{id}/blocks/batch': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: {
+        summary: 'Apply a batch of block delete/create/update/reorder ops',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  delete: { type: 'array', items: { type: 'string', format: 'uuid' } },
+                  create: { type: 'array', items: { $ref: '#/components/schemas/BlockInput' } },
+                  update: { type: 'array', items: { type: 'object', additionalProperties: true } },
+                  reorder: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      required: ['id', 'position'],
+                      properties: {
+                        id: { type: 'string', format: 'uuid' },
+                        position: { type: 'number' },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Updated ordered blocks',
             content: {
               'application/json': {
                 schema: {

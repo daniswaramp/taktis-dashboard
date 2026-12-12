@@ -1,0 +1,445 @@
+'use client';
+
+import './editor.css';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EditorContent, ReactNodeViewRenderer, useEditor, type Editor } from '@tiptap/react';
+import type { SuggestionProps } from '@tiptap/suggestion';
+import {
+  blocksToDoc,
+  diffBlocks,
+  docToBlocks,
+  isEmptyOps,
+  type BlockLike,
+  type PMDoc,
+  type SaveOps,
+} from '@/lib/editor/blockDoc';
+import { AtomBlock, createEditorExtensions } from '@/lib/editor/extensions';
+import { filterSlashItems, SLASH_ITEMS, type SlashItem } from '@/lib/editor/slashItems';
+import { parseNotionMarkdownToBlocks } from '@/lib/notion-import';
+import type { Block, FileRecord, Page } from '@/lib/types';
+import { AtomBlockView, EditorEmbedContext } from './AtomBlockView';
+import { BubbleToolbar } from './BubbleToolbar';
+import { DragHandleGutter } from './DragHandleGutter';
+import { SlashMenu } from './SlashMenu';
+import { runSlashItem, SlashCommand, type SlashController } from './slashExtension';
+
+interface SlashState {
+  props: SuggestionProps<SlashItem, SlashItem>;
+  index: number;
+}
+
+const AtomWithView = AtomBlock.extend({
+  addNodeView() {
+    return ReactNodeViewRenderer(AtomBlockView);
+  },
+});
+
+function buildBatchPayload(ops: SaveOps, baseline: Block[], nextBlocks: BlockLike[]) {
+  const posById = new Map<string, number>();
+  for (const b of baseline) {
+    posById.set(b.id, b.position);
+  }
+
+  const movedSet = new Set(ops.reorder?.moved ?? []);
+  const createdSet = new Set(ops.create.map((c) => c.id));
+
+  // Assign fractional positions to newly created or moved blocks based on surrounding anchors.
+  const computedPos = new Map<string, number>();
+  for (let i = 0; i < nextBlocks.length; i++) {
+    const id = nextBlocks[i].id;
+    if (!createdSet.has(id) && !movedSet.has(id)) continue;
+
+    let prevPos: number | null = null;
+    for (let j = i - 1; j >= 0; j--) {
+      const p = computedPos.get(nextBlocks[j].id) ?? posById.get(nextBlocks[j].id);
+      if (p !== undefined) {
+        prevPos = p;
+        break;
+      }
+    }
+    let nextPos: number | null = null;
+    for (let j = i + 1; j < nextBlocks.length; j++) {
+      const p = posById.get(nextBlocks[j].id);
+      if (p !== undefined && !movedSet.has(nextBlocks[j].id)) {
+        nextPos = p;
+        break;
+      }
+    }
+
+    let pos: number;
+    if (prevPos !== null && nextPos !== null) {
+      pos = (prevPos + nextPos) / 2;
+    } else if (prevPos !== null) {
+      pos = prevPos + 1;
+    } else if (nextPos !== null) {
+      pos = nextPos - 1;
+    } else {
+      pos = i;
+    }
+    computedPos.set(id, pos);
+  }
+
+  return {
+    delete: ops.delete,
+    create: ops.create.map((c) => ({
+      id: c.id,
+      type: c.type,
+      content: c.content,
+      rich_text: c.rich_text,
+      position: computedPos.get(c.id) ?? c.index,
+    })),
+    update: ops.update.map((u) => ({
+      id: u.id,
+      ...u.patch,
+    })),
+    reorder: (ops.reorder?.moved ?? []).map((id) => ({
+      id,
+      position: computedPos.get(id) ?? 0,
+    })),
+  };
+}
+
+export interface PageBlockEditorProps {
+  pageId: string;
+  readOnly: boolean;
+  blocks: Block[];
+  files: FileRecord[];
+  allPages: Page[];
+  onBlocksUpdated: (blocks: Block[]) => void;
+  onFilesUpdated: (files: FileRecord[]) => void;
+  onSelectPage: (pageId: string) => void;
+  onReloadPage: () => Promise<void>;
+  onPagesRefresh: () => void;
+  onActiveBlockChange?: (blockId: string | null) => void;
+  onSaveStateChange?: (state: 'idle' | 'saving' | 'error', message?: string) => void;
+}
+
+export function PageBlockEditor({
+  pageId,
+  readOnly,
+  blocks,
+  files,
+  allPages,
+  onBlocksUpdated,
+  onFilesUpdated,
+  onSelectPage,
+  onReloadPage,
+  onPagesRefresh,
+  onActiveBlockChange,
+  onSaveStateChange,
+}: PageBlockEditorProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const baselineRef = useRef<Block[]>(blocks);
+  const saveTimerRef = useRef<number | null>(null);
+  const savingRef = useRef(false);
+  const queuedSaveRef = useRef(false);
+  const mountedPageIdRef = useRef(pageId);
+  mountedPageIdRef.current = pageId;
+
+  const [slash, setSlash] = useState<SlashState | null>(null);
+  const slashRef = useRef<SlashState | null>(null);
+  const setSlashState = useCallback((next: SlashState | null) => {
+    slashRef.current = next;
+    setSlash(next);
+  }, []);
+
+  const controller = useMemo<SlashController>(
+    () => ({
+      start: (props) => setSlashState({ props, index: 0 }),
+      update: (props) => {
+        const prev = slashRef.current;
+        setSlashState({ props, index: Math.min(prev?.index ?? 0, Math.max(0, props.items.length - 1)) });
+      },
+      exit: () => setSlashState(null),
+      keyDown: ({ event }) => {
+        const cur = slashRef.current;
+        if (!cur) return false;
+        const n = cur.props.items.length;
+        if (event.key === 'ArrowDown') {
+          if (n) setSlashState({ ...cur, index: (cur.index + 1) % n });
+          return true;
+        }
+        if (event.key === 'ArrowUp') {
+          if (n) setSlashState({ ...cur, index: (cur.index - 1 + n) % n });
+          return true;
+        }
+        if (event.key === 'Enter' || event.key === 'Tab') {
+          const item = cur.props.items[cur.index];
+          if (item) cur.props.command(item);
+          return true;
+        }
+        return false;
+      },
+    }),
+    [setSlashState]
+  );
+
+  const extensions = useMemo(
+    () =>
+      createEditorExtensions({
+        placeholder: !readOnly,
+        extra: readOnly ? [] : [SlashCommand.configure({ controller })],
+      }).map((e) => (e.name === 'atomBlock' ? AtomWithView : e)),
+    [controller, readOnly]
+  );
+
+  const initialDoc = useMemo<PMDoc>(() => blocksToDoc(blocks), [pageId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const flushSave = useCallback(
+    async (editorInstance: Editor, keepalive = false) => {
+      if (readOnly) return;
+      if (editorInstance.view.composing) return;
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+
+      const nextBlocks = docToBlocks(editorInstance.getJSON() as PMDoc);
+      const ops = diffBlocks(baselineRef.current, nextBlocks);
+      if (isEmptyOps(ops)) return;
+
+      if (savingRef.current) {
+        queuedSaveRef.current = true;
+        return;
+      }
+
+      savingRef.current = true;
+      onSaveStateChange?.('saving');
+      const targetPageId = mountedPageIdRef.current;
+      const payload = buildBatchPayload(ops, baselineRef.current, nextBlocks);
+
+      try {
+        const res = await fetch(`/api/v1/pages/${targetPageId}/blocks/batch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          keepalive,
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error((err as { error?: string }).error || 'Failed to save changes');
+        }
+        const data = (await res.json()) as { blocks: Block[] };
+        if (mountedPageIdRef.current === targetPageId) {
+          baselineRef.current = data.blocks;
+          onBlocksUpdated(data.blocks);
+          onSaveStateChange?.('idle');
+        }
+      } catch (err) {
+        if (mountedPageIdRef.current === targetPageId) {
+          onSaveStateChange?.('error', err instanceof Error ? err.message : 'Failed to save changes');
+        }
+      } finally {
+        savingRef.current = false;
+        if (queuedSaveRef.current) {
+          queuedSaveRef.current = false;
+          void flushSave(editorInstance);
+        }
+      }
+    },
+    [readOnly, onBlocksUpdated, onSaveStateChange]
+  );
+
+  const flushSaveRef = useRef(flushSave);
+  flushSaveRef.current = flushSave;
+
+  const scheduleSave = useCallback((editorInstance: Editor) => {
+    if (readOnly || editorInstance.view.composing) return;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      void flushSaveRef.current(editorInstance);
+    }, 600);
+  }, [readOnly]);
+
+  const scheduleSaveRef = useRef(scheduleSave);
+  scheduleSaveRef.current = scheduleSave;
+
+  const onActiveBlockChangeRef = useRef(onActiveBlockChange);
+  onActiveBlockChangeRef.current = onActiveBlockChange;
+
+  const insertMarkdownRef = useRef<(markdown: string) => Promise<void>>(async () => {});
+
+  const editorOptions = useMemo(
+    () => ({
+      extensions,
+      content: initialDoc,
+      editable: !readOnly,
+      immediatelyRender: false,
+      editorProps: {
+        attributes: {
+          class: 'tk-editor',
+          'aria-label': 'Page content',
+          role: 'textbox',
+          'aria-multiline': 'true',
+        },
+        handlePaste: (_view: unknown, event: ClipboardEvent) => {
+          if (readOnly) return false;
+          const pasted = event.clipboardData?.getData('text/plain') ?? '';
+          if (!pasted || !pasted.includes('\n')) return false;
+          const isMdBlock = /(^|\n)\s*(#{1,3}\s+|[-*+]\s+|\d+\.\s+|>\s+|```|---|\*\*\*|<aside)/m.test(pasted);
+          if (!isMdBlock) return false;
+          event.preventDefault();
+          void insertMarkdownRef.current(pasted);
+          return true;
+        },
+      },
+      onUpdate: ({ editor: e }: { editor: Editor }) => {
+        scheduleSaveRef.current(e);
+      },
+      onSelectionUpdate: ({ editor: e }: { editor: Editor }) => {
+        const { $from } = e.state.selection;
+        const blockId = $from.depth >= 1 ? ($from.node(1).attrs.blockId as string | null) : null;
+        onActiveBlockChangeRef.current?.(blockId);
+      },
+      onBlur: ({ editor: e }: { editor: Editor }) => {
+        onActiveBlockChangeRef.current?.(null);
+        void flushSaveRef.current(e);
+      },
+    }),
+    [extensions, initialDoc, readOnly]
+  );
+
+  const editor = useEditor(editorOptions);
+
+  const insertMarkdownToPage = useCallback(
+    async (markdown: string) => {
+      if (readOnly) return;
+      const parsed = parseNotionMarkdownToBlocks(markdown);
+      const validBlocks = parsed.blocks.filter(
+        (b) => b.type !== 'file' && b.type !== 'child_page' && b.type !== 'database_view'
+      );
+      if (validBlocks.length === 0) return;
+      if (editor) {
+        await flushSaveRef.current(editor);
+      }
+      const res = await fetch(`/api/v1/pages/${pageId}/blocks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ blocks: validBlocks }),
+      });
+      if (res.ok) {
+        await onReloadPage();
+      }
+    },
+    [readOnly, editor, pageId, onReloadPage]
+  );
+  insertMarkdownRef.current = insertMarkdownToPage;
+
+  // Reset editor document when switching to a different page
+  useEffect(() => {
+    baselineRef.current = blocks;
+    if (editor) {
+      editor.commands.setContent(blocksToDoc(blocks));
+    }
+  }, [pageId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Merge external/realtime block updates without clobbering the block currently being edited
+  useEffect(() => {
+    if (!editor) return;
+    if (blocks === baselineRef.current) return;
+    const prevById = new Map(baselineRef.current.map((b) => [b.id, b]));
+    const changed = blocks.some((b) => {
+      const prev = prevById.get(b.id);
+      return !prev || JSON.stringify(prev.content) !== JSON.stringify(b.content) || prev.type !== b.type;
+    }) || blocks.length !== baselineRef.current.length;
+
+    if (!changed) return;
+
+    const { $from } = editor.state.selection;
+    const activeBlockId = editor.isFocused && $from.depth >= 1 ? ($from.node(1).attrs.blockId as string | null) : null;
+
+    if (!activeBlockId) {
+      baselineRef.current = blocks;
+      const currentOps = diffBlocks(
+        docToBlocks(editor.getJSON() as PMDoc),
+        blocks.map((b) => ({ id: b.id, type: b.type, content: b.content, rich_text: b.rich_text ?? null }))
+      );
+      if (!isEmptyOps(currentOps)) {
+        editor.commands.setContent(blocksToDoc(blocks));
+      }
+      return;
+    }
+
+    // Merge only blocks that are NOT the active block
+    const nextDoc = blocksToDoc(blocks);
+    const { doc, tr } = editor.state;
+    const incomingById = new Map(nextDoc.content.map((n) => [String(n.attrs?.blockId ?? ''), n]));
+    let offset = 0;
+    let mutated = false;
+    for (let i = 0; i < doc.childCount; i++) {
+      const child = doc.child(i);
+      const id = String(child.attrs.blockId ?? '');
+      if (id && id !== activeBlockId && incomingById.has(id)) {
+        const incoming = incomingById.get(id)!;
+        const incomingNode = editor.schema.nodeFromJSON(incoming);
+        if (!child.eq(incomingNode)) {
+          const mappedFrom = tr.mapping.map(offset);
+          tr.replaceWith(mappedFrom, mappedFrom + child.nodeSize, incomingNode);
+          mutated = true;
+        }
+      }
+      offset += child.nodeSize;
+    }
+    if (mutated) {
+      editor.view.dispatch(tr);
+    }
+    baselineRef.current = blocks;
+  }, [blocks, editor]);
+
+  // Flush pending changes on page unload / tab hide
+  useEffect(() => {
+    if (!editor || readOnly) return;
+    const onUnload = () => {
+      void flushSaveRef.current(editor, true);
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      void flushSaveRef.current(editor, true);
+    };
+  }, [editor, readOnly]);
+
+  const embedCtx = useMemo(
+    () => ({
+      pageId,
+      readOnly,
+      files,
+      allPages,
+      onFilesUpdated,
+      onSelectPage,
+      onInsertMarkdownToPage: insertMarkdownToPage,
+      onPagesRefresh,
+    }),
+    [pageId, readOnly, files, allPages, onFilesUpdated, onSelectPage, insertMarkdownToPage, onPagesRefresh]
+  );
+
+  const filtered = slash ? slash.props.items : filterSlashItems(SLASH_ITEMS, '');
+
+  return (
+    <EditorEmbedContext.Provider value={embedCtx}>
+      <div ref={containerRef} className="relative pl-12">
+        <EditorContent editor={editor} />
+        {editor && !readOnly && (
+          <>
+            <BubbleToolbar editor={editor} />
+            <DragHandleGutter editor={editor} containerRef={containerRef} readOnly={readOnly} />
+          </>
+        )}
+        {slash && !readOnly && (
+          <SlashMenu
+            items={filtered}
+            index={slash.index}
+            rect={slash.props.clientRect?.() ?? null}
+            onHover={(i) => setSlashState({ ...slash, index: i })}
+            onPick={(item) => runSlashItem(slash.props.editor, slash.props.range, item)}
+          />
+        )}
+      </div>
+    </EditorEmbedContext.Provider>
+  );
+}

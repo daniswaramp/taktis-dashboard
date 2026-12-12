@@ -1,6 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getServiceClient } from './supabase';
 import {
+  PLAIN_ANNOTATIONS,
+  RICH_TEXT_TYPES,
+  getBlockText,
+  normalizeRichText,
+} from './editor/blockDoc';
+import {
   DATABASE_VIEW_TYPES,
   HttpError,
   createDefaultProjectDatabaseSchema,
@@ -19,7 +25,9 @@ import {
   type DatabaseViewType,
   type FileRecord,
   type Page,
+  type PageSettings,
   type ReminderContent,
+  type RichTextSpan,
   type TrashItem,
 } from './types';
 
@@ -275,7 +283,7 @@ export async function getPageWithBlocks(
   assertNoDbError(blocksRes.error, 'Failed to load page blocks');
   assertNoDbError(filesRes.error, 'Failed to load page files');
 
-  const blocks = (blocksRes.data ?? []) as Block[];
+  const blocks = ((blocksRes.data ?? []) as Block[]).map(serializeBlock);
   const files = (filesRes.data ?? []) as FileRecord[];
   const existingFileIds = new Set(files.map((f) => f.id));
   const missingFileIds = Array.from(
@@ -486,6 +494,9 @@ export async function updatePage(
   patch: {
     title?: string;
     icon?: string | null;
+    cover_url?: string | null;
+    cover_position?: number;
+    page_settings?: PageSettings;
     parent_id?: string | null;
     is_template?: boolean;
     is_database?: boolean;
@@ -566,6 +577,37 @@ export async function updatePage(
   }
   if (patch.icon !== undefined) {
     updates.icon = patch.icon;
+  }
+  if (patch.cover_url !== undefined) {
+    updates.cover_url = patch.cover_url;
+  }
+  if (patch.cover_position !== undefined) {
+    if (typeof patch.cover_position !== 'number' || !Number.isFinite(patch.cover_position)) {
+      throw new HttpError(400, 'cover_position must be a finite number', 'VALIDATION_ERROR');
+    }
+    updates.cover_position = Math.max(0, Math.min(100, Math.round(patch.cover_position)));
+  }
+  if (patch.page_settings !== undefined) {
+    if (!isPlainObject(patch.page_settings)) {
+      throw new HttpError(400, 'page_settings must be an object', 'VALIDATION_ERROR');
+    }
+    const merged: Record<string, unknown> = { ...(existing.page_settings ?? {}) };
+    if (patch.page_settings.font !== undefined) {
+      if (!['default', 'serif', 'mono'].includes(String(patch.page_settings.font))) {
+        throw new HttpError(400, 'page_settings.font must be default, serif, or mono', 'VALIDATION_ERROR');
+      }
+      merged.font = patch.page_settings.font;
+    }
+    if (patch.page_settings.small_text !== undefined) {
+      merged.small_text = Boolean(patch.page_settings.small_text);
+    }
+    if (patch.page_settings.full_width !== undefined) {
+      merged.full_width = Boolean(patch.page_settings.full_width);
+    }
+    if (patch.page_settings.locked !== undefined) {
+      merged.locked = Boolean(patch.page_settings.locked);
+    }
+    updates.page_settings = merged;
   }
   if (patch.parent_id !== undefined) {
     updates.parent_id = patch.parent_id;
@@ -962,12 +1004,70 @@ export async function listBlocks(pageId: string, db?: WorkspaceClient): Promise<
     .order('position', { ascending: true });
 
   assertNoDbError(error, 'Failed to list blocks');
-  return (data ?? []) as Block[];
+  return ((data ?? []) as Block[]).map(serializeBlock);
+}
+
+function validateRichTextInput(
+  raw: unknown,
+  blockType: BlockType,
+  content: Record<string, unknown>
+): RichTextSpan[] | null {
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (!Array.isArray(raw)) {
+    throw new HttpError(400, 'rich_text must be an array or null', 'VALIDATION_ERROR');
+  }
+  const sanitized: RichTextSpan[] = raw.map((item) => {
+    if (!isPlainObject(item) || typeof item.text !== 'string') {
+      throw new HttpError(400, 'Each rich_text span must be an object with a string text', 'VALIDATION_ERROR');
+    }
+    const ann = isPlainObject(item.annotations) ? item.annotations : {};
+    const span: RichTextSpan = {
+      text: item.text,
+      annotations: {
+        bold: Boolean(ann.bold ?? PLAIN_ANNOTATIONS.bold),
+        italic: Boolean(ann.italic ?? PLAIN_ANNOTATIONS.italic),
+        underline: Boolean(ann.underline ?? PLAIN_ANNOTATIONS.underline),
+        strikethrough: Boolean(ann.strikethrough ?? PLAIN_ANNOTATIONS.strikethrough),
+        code: Boolean(ann.code ?? PLAIN_ANNOTATIONS.code),
+        color: typeof ann.color === 'string' && ann.color ? ann.color : PLAIN_ANNOTATIONS.color,
+      },
+    };
+    if (typeof item.href === 'string' && item.href) {
+      span.href = item.href;
+    }
+    return span;
+  });
+  if (!RICH_TEXT_TYPES.has(blockType)) {
+    return null;
+  }
+  return normalizeRichText(getBlockText({ type: blockType, content }), sanitized);
+}
+
+function serializeBlock(block: Block): Block {
+  const { rich_text, ...rest } = block;
+  if (rich_text == null) {
+    return rest;
+  }
+  const normalized = RICH_TEXT_TYPES.has(block.type)
+    ? normalizeRichText(getBlockText(block), rich_text)
+    : null;
+  if (!normalized) {
+    return rest;
+  }
+  return { ...rest, rich_text: normalized };
 }
 
 export async function addBlocks(
   pageId: string,
-  blocks: Array<{ type: BlockType; content?: unknown; position?: number }>,
+  blocks: Array<{
+    id?: string;
+    type: BlockType;
+    content?: unknown;
+    rich_text?: RichTextSpan[] | null;
+    position?: number;
+  }>,
   actor: string,
   db?: WorkspaceClient
 ): Promise<Block[]> {
@@ -986,12 +1086,19 @@ export async function addBlocks(
     if (!isPlainObject(blk)) {
       throw new HttpError(400, 'Each block must be an object', 'VALIDATION_ERROR');
     }
+    if (blk.id !== undefined && (typeof blk.id !== 'string' || !blk.id.trim())) {
+      throw new HttpError(400, 'Block id must be a non-empty string', 'VALIDATION_ERROR');
+    }
     if (blk.position !== undefined && (typeof blk.position !== 'number' || !Number.isFinite(blk.position))) {
       throw new HttpError(400, 'Block position must be a finite number', 'VALIDATION_ERROR');
     }
     const autoChild = isAutoChildPageBlock(blk.type, blk.content);
     const validatedContent = autoChild ? null : validateBlockContent(blk.type, blk.content);
-    return { blk, autoChild, validatedContent };
+    const richText =
+      autoChild || validatedContent === null
+        ? null
+        : validateRichTextInput(blk.rich_text, blk.type, validatedContent);
+    return { blk, autoChild, validatedContent, richText };
   });
 
   const needsNextPos = prevalidated.some(
@@ -1022,18 +1129,25 @@ export async function addBlocks(
         ? item.blk.position
         : nextPos++;
 
-    rowsToInsert.push({
+    const row: Record<string, unknown> = {
       page_id: pageId,
       type: item.blk.type,
       position,
       content,
-    });
+    };
+    if (item.blk.id) {
+      row.id = item.blk.id.trim();
+    }
+    if (item.richText !== null) {
+      row.rich_text = item.richText;
+    }
+    rowsToInsert.push(row);
   }
 
   const { data, error } = await client.from('blocks').insert(rowsToInsert).select('*');
   assertNoDbError(error, 'Failed to add blocks');
 
-  const inserted = (data ?? []) as Block[];
+  const inserted = ((data ?? []) as Block[]).map(serializeBlock);
   inserted.sort((a, b) => a.position - b.position);
 
   const fileBlockPairs = inserted
@@ -1081,7 +1195,7 @@ async function assertBlockPageWritable(client: WorkspaceDb, pageId: string | und
 
 export async function updateBlock(
   blockId: string,
-  patch: { type?: BlockType; content?: unknown; position?: number },
+  patch: { type?: BlockType; content?: unknown; rich_text?: RichTextSpan[] | null; position?: number },
   db?: WorkspaceClient
 ): Promise<Block> {
   const client = resolveDb(db);
@@ -1101,12 +1215,20 @@ export async function updateBlock(
   const nextType = patch.type ?? existing.type;
   const updates: Record<string, unknown> = {};
 
+  let nextContent = existing.content;
   if (patch.type !== undefined) {
     updates.type = nextType;
   }
   if (patch.type !== undefined || patch.content !== undefined) {
     const rawContent = patch.content !== undefined ? patch.content : existing.content;
-    updates.content = validateBlockContent(nextType, rawContent);
+    nextContent = validateBlockContent(nextType, rawContent);
+    updates.content = nextContent;
+  }
+  if (patch.rich_text !== undefined) {
+    updates.rich_text = validateRichTextInput(patch.rich_text, nextType, nextContent);
+  } else if (patch.type !== undefined || patch.content !== undefined) {
+    // Updating content without rich_text resets rich_text to null so stale spans never linger.
+    updates.rich_text = null;
   }
   if (patch.position !== undefined) {
     if (typeof patch.position !== 'number' || !Number.isFinite(patch.position)) {
@@ -1116,7 +1238,7 @@ export async function updateBlock(
   }
 
   if (Object.keys(updates).length === 0) {
-    return existing;
+    return serializeBlock(existing);
   }
 
   const { data, error } = await client
@@ -1127,7 +1249,7 @@ export async function updateBlock(
     .single();
 
   assertNoDbError(error, 'Failed to update block');
-  return data as Block;
+  return serializeBlock(data as Block);
 }
 
 export async function deleteBlock(blockId: string, db?: WorkspaceClient): Promise<void> {
@@ -1200,7 +1322,113 @@ export async function reorderBlocks(
     updated.push(data as Block);
   }
 
-  return updated;
+  return updated.map(serializeBlock);
+}
+
+export interface BatchSaveBlocksInput {
+  delete?: string[];
+  create?: Array<{
+    id?: string;
+    type: BlockType;
+    content?: unknown;
+    rich_text?: RichTextSpan[] | null;
+    position: number;
+  }>;
+  update?: Array<{
+    id: string;
+    type?: BlockType;
+    content?: unknown;
+    rich_text?: RichTextSpan[] | null;
+  }>;
+  reorder?: Array<{ id: string; position: number }>;
+}
+
+/**
+ * Apply a TipTap editor SaveOps batch in order: delete -> create -> update -> reorder.
+ * Fractional positions are allowed on both create and reorder.
+ */
+export async function batchSaveBlocks(
+  pageId: string,
+  ops: BatchSaveBlocksInput,
+  actor: string,
+  db?: WorkspaceClient
+): Promise<Block[]> {
+  if (!isPlainObject(ops)) {
+    throw new HttpError(400, 'Batch payload must be an object', 'VALIDATION_ERROR');
+  }
+  const deleteIds = ops.delete ?? [];
+  const createItems = ops.create ?? [];
+  const updateItems = ops.update ?? [];
+  const reorderItems = ops.reorder ?? [];
+
+  if (!Array.isArray(deleteIds) || !Array.isArray(createItems) || !Array.isArray(updateItems) || !Array.isArray(reorderItems)) {
+    throw new HttpError(400, 'Batch fields delete, create, update and reorder must be arrays', 'VALIDATION_ERROR');
+  }
+  for (const id of deleteIds) {
+    if (typeof id !== 'string' || !id.trim()) {
+      throw new HttpError(400, 'Each delete id must be a non-empty string', 'VALIDATION_ERROR');
+    }
+  }
+  for (const item of createItems) {
+    if (!isPlainObject(item) || typeof item.position !== 'number' || !Number.isFinite(item.position)) {
+      throw new HttpError(400, 'Each create item must have a finite numeric position', 'VALIDATION_ERROR');
+    }
+  }
+  for (const item of updateItems) {
+    if (!isPlainObject(item) || typeof item.id !== 'string' || !item.id.trim()) {
+      throw new HttpError(400, 'Each update item must have a non-empty string id', 'VALIDATION_ERROR');
+    }
+  }
+  for (const item of reorderItems) {
+    if (
+      !isPlainObject(item) ||
+      typeof item.id !== 'string' ||
+      !item.id.trim() ||
+      typeof item.position !== 'number' ||
+      !Number.isFinite(item.position)
+    ) {
+      throw new HttpError(400, 'Each reorder item must have a string id and finite numeric position', 'VALIDATION_ERROR');
+    }
+  }
+
+  const client = resolveDb(db);
+  await requireLivePage(client, pageId, 'write');
+
+  if (deleteIds.length > 0) {
+    const { error: delError } = await client
+      .from('blocks')
+      .delete()
+      .eq('page_id', pageId)
+      .in('id', deleteIds);
+    assertNoDbError(delError, 'Failed to delete blocks in batch');
+  }
+
+  if (createItems.length > 0) {
+    await addBlocks(pageId, createItems, actor, client);
+  }
+
+  for (const item of updateItems) {
+    await updateBlock(
+      item.id,
+      {
+        type: item.type,
+        content: item.content,
+        rich_text: item.rich_text,
+      },
+      client
+    );
+  }
+
+  for (const item of reorderItems) {
+    const { error: reorderError } = await client
+      .from('blocks')
+      .update({ position: item.position })
+      .eq('id', item.id)
+      .eq('page_id', pageId);
+    assertNoDbError(reorderError, 'Failed to reorder block in batch');
+  }
+
+  return listBlocks(pageId, client);
 }
 
 export async function applyTemplate(

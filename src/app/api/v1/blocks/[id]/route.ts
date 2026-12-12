@@ -1,6 +1,6 @@
 import { jsonError, requireAuth } from '@/lib/auth';
 import { optionalNumber, optionalString, readJsonObject } from '@/lib/http';
-import { type BlockType } from '@/lib/types';
+import { type BlockType, type RichTextSpan } from '@/lib/types';
 import { deleteBlock, updateBlock } from '@/lib/workspace';
 
 interface RouteContext {
@@ -19,6 +19,7 @@ export async function PATCH(req: Request, context: RouteContext): Promise<Respon
     const block = await updateBlock(id, {
       type,
       content: body.content,
+      rich_text: body.rich_text as RichTextSpan[] | null | undefined,
       position,
     });
 

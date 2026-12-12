@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import {
   addBlocks,
   applyTemplate,
+  batchSaveBlocks,
   createPage,
   createPagesBulk,
   deleteBlock,
@@ -637,6 +638,100 @@ describe('workspace service: blocks, templates, reminders & search', () => {
     assert.deepEqual(
       loaded.files.map((f) => f.id).sort(),
       ['imported-file-1', 'legacy-null-file']
+    );
+  });
+});
+
+describe('workspace service: rich_text & batchSaveBlocks', () => {
+  it('honours matching rich_text, drops mismatched/plain rich_text, and resets on content-only update', async () => {
+    const { db } = createFakeDb();
+    const page = await createPage({ title: 'Rich Page', actor: 'u' }, db);
+    const boldSpan = {
+      text: 'Hello',
+      annotations: { bold: true, italic: false, underline: false, strikethrough: false, code: false, color: 'default' },
+    };
+    const plainSpan = {
+      text: ' world',
+      annotations: { bold: false, italic: false, underline: false, strikethrough: false, code: false, color: 'default' },
+    };
+
+    const [b1, b2, b3] = await addBlocks(
+      page.id,
+      [
+        { type: 'paragraph', content: { text: 'Hello world' }, rich_text: [boldSpan, plainSpan] },
+        { type: 'paragraph', content: { text: 'Different' }, rich_text: [boldSpan] },
+        { type: 'paragraph', content: { text: 'Plain' }, rich_text: [{ ...plainSpan, text: 'Plain' }] },
+      ],
+      'u',
+      db
+    );
+
+    assert.equal(b1.rich_text?.length, 2);
+    assert.equal(b1.rich_text?.[0].annotations.bold, true);
+    assert.equal('rich_text' in b2, false);
+    assert.equal('rich_text' in b3, false);
+
+    // Updating content without rich_text resets rich_text to null (omitted on output)
+    const afterAgentEdit = await updateBlock(b1.id, { content: { text: 'Agent edited' } }, db);
+    assert.equal('rich_text' in afterAgentEdit, false);
+
+    // Updating with matching rich_text restores formatted spans
+    const afterFormat = await updateBlock(
+      b1.id,
+      {
+        content: { text: 'Hello' },
+        rich_text: [boldSpan],
+      },
+      db
+    );
+    assert.equal(afterFormat.rich_text?.length, 1);
+    assert.equal(afterFormat.rich_text?.[0].text, 'Hello');
+  });
+
+  it('batchSaveBlocks applies delete, create with client id, update, and fractional reorder', async () => {
+    const { db } = createFakeDb();
+    const page = await createPage({ title: 'Batch Page', actor: 'u' }, db);
+    const [b1, b2] = await addBlocks(
+      page.id,
+      [
+        { type: 'paragraph', content: { text: 'First' }, position: 0 },
+        { type: 'paragraph', content: { text: 'Second' }, position: 1 },
+      ],
+      'u',
+      db
+    );
+
+    const clientCreatedId = crypto.randomUUID();
+    const result = await batchSaveBlocks(
+      page.id,
+      {
+        delete: [b2.id],
+        create: [
+          {
+            id: clientCreatedId,
+            type: 'heading_2',
+            content: { text: 'Inserted' },
+            position: 0.5,
+          },
+        ],
+        update: [
+          {
+            id: b1.id,
+            content: { text: 'First updated' },
+          },
+        ],
+        reorder: [{ id: clientCreatedId, position: -1 }],
+      },
+      'u',
+      db
+    );
+
+    assert.deepEqual(
+      result.map((b) => ({ id: b.id, type: b.type, text: b.content.text, position: b.position })),
+      [
+        { id: clientCreatedId, type: 'heading_2', text: 'Inserted', position: -1 },
+        { id: b1.id, type: 'paragraph', text: 'First updated', position: 0 },
+      ]
     );
   });
 });

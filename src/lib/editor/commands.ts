@@ -17,13 +17,15 @@ export function applyBlockKind(editor: Editor, kind: BlockKind): boolean {
   const { schema } = state;
   const isEmptyText = current.isTextblock && current.content.size === 0;
 
-  if (kind.node === NODE.divider) {
-    const hr = schema.nodes[NODE.divider].create({ blockId: isEmptyText ? current.attrs.blockId : null });
+  if (kind.node === NODE.divider || kind.node === NODE.atom) {
+    const type = schema.nodes[kind.node];
+    if (!type) return false;
+    const leaf = type.create({ ...kind.attrs, blockId: isEmptyText ? current.attrs.blockId : null });
     const para = schema.nodes[NODE.paragraph].create();
     const from = isEmptyText ? $from.before(1) : $from.after(1);
-    const to = isEmptyText ? $from.after(1) : $from.after(1);
-    const tr = state.tr.replaceWith(from, to, [hr, para]);
-    tr.setSelection(TextSelection.create(tr.doc, from + hr.nodeSize + 1));
+    const to = $from.after(1);
+    const tr = state.tr.replaceWith(from, to, [leaf, para]);
+    tr.setSelection(TextSelection.create(tr.doc, from + leaf.nodeSize + 1));
     view.dispatch(tr.scrollIntoView());
     view.focus();
     return true;

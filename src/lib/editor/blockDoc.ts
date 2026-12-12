@@ -129,7 +129,7 @@ const DEFAULT_CALLOUT_ICON = '💡';
 const DEFAULT_CODE_LANGUAGE = 'plaintext';
 
 /** Block types that carry editable inline text. */
-const RICH_TEXT_TYPES: ReadonlySet<string> = new Set([
+export const RICH_TEXT_TYPES: ReadonlySet<string> = new Set([
   'paragraph',
   'heading_1',
   'heading_2',

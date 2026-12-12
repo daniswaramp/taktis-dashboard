@@ -3,8 +3,7 @@
 import './editor.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, ReactNodeViewRenderer, useEditor, useEditorState, type Editor } from '@tiptap/react';
-import DragHandle from '@tiptap/extension-drag-handle-react';
-import { GripVertical, Moon, Plus, Redo2, RotateCcw, Save, Sun, Undo2 } from 'lucide-react';
+import { Moon, Redo2, RotateCcw, Save, Sun, Undo2 } from 'lucide-react';
 import {
   blocksToDoc,
   diffBlocks,
@@ -15,12 +14,12 @@ import {
   type PMDoc,
   type SaveOps,
 } from '@/lib/editor/blockDoc';
-import { insertBlockBelowAndOpenMenu } from '@/lib/editor/commands';
 import { AtomBlock, createEditorExtensions } from '@/lib/editor/extensions';
 import { filterSlashItems, SLASH_ITEMS, type SlashItem } from '@/lib/editor/slashItems';
 import { setTheme } from '@/lib/theme';
 import { AtomView } from './AtomView';
 import { BubbleToolbar } from './BubbleToolbar';
+import { DragHandleGutter } from '../editor/DragHandleGutter';
 import { SlashMenu } from './SlashMenu';
 import { runSlashItem, SlashCommand, type SlashController } from './slashExtension';
 import type { SuggestionProps } from '@tiptap/suggestion';
@@ -36,9 +35,8 @@ interface Stats {
   updates: number;
 }
 
-// Stable references on purpose: @tiptap/extension-drag-handle-react re-registers its ProseMirror plugin
-// (which recreates ALL plugin views and aborts the slash menu fetch) whenever computePositionConfig changes identity.
-const DRAG_HANDLE_POSITION = { placement: 'left-start' } as const;
+// Stable references on purpose: TipTap's useEditor calls editor.setOptions() on every
+// render when it sees new option objects.
 
 const AtomWithView = AtomBlock.extend({
   addNodeView() {
@@ -53,7 +51,7 @@ export function SpikeEditor({ initialBlocks }: { initialBlocks: BlockLike[] }) {
   const [log, setLog] = useState<string[]>([]);
   const [slash, setSlash] = useState<SlashState | null>(null);
   const slashRef = useRef<SlashState | null>(null);
-  const hovered = useRef<{ pos: number; empty: boolean } | null>(null);
+  const editorWrapRef = useRef<HTMLDivElement | null>(null);
 
   const setSlashState = useCallback((next: SlashState | null) => {
     slashRef.current = next;
@@ -168,13 +166,6 @@ export function SpikeEditor({ initialBlocks }: { initialBlocks: BlockLike[] }) {
     setLog([]);
   };
 
-  const onNodeChange = useCallback(
-    ({ node, pos }: { node: { isTextblock: boolean; content: { size: number } } | null; pos: number }) => {
-      hovered.current = node ? { pos, empty: node.isTextblock && node.content.size === 0 } : null;
-    },
-    [],
-  );
-
   const filtered = slash ? slash.props.items : filterSlashItems(SLASH_ITEMS, '');
 
   return (
@@ -208,8 +199,9 @@ export function SpikeEditor({ initialBlocks }: { initialBlocks: BlockLike[] }) {
 
       <div className="flex min-h-0 flex-1">
         <main className="min-w-0 flex-1 overflow-y-auto" data-testid="editor-scroll">
-          <div className="mx-auto w-full max-w-[900px] px-24 pb-24 pt-14">
+          <div ref={editorWrapRef} className="relative mx-auto w-full max-w-[900px] px-24 pb-24 pt-14">
             <EditorContent editor={editor} />
+            {editor ? <DragHandleGutter editor={editor} containerRef={editorWrapRef} /> : null}
           </div>
         </main>
 
@@ -255,38 +247,7 @@ export function SpikeEditor({ initialBlocks }: { initialBlocks: BlockLike[] }) {
         </aside>
       </div>
 
-      {editor ? (
-        <>
-          <BubbleToolbar editor={editor} />
-          <DragHandle
-            editor={editor}
-            computePositionConfig={DRAG_HANDLE_POSITION}
-            onNodeChange={onNodeChange}
-          >
-            <div className="tk-handle" data-testid="drag-handle">
-              <button
-                type="button"
-                aria-label="Add block below"
-                className="tk-handle-btn"
-                onClick={() => {
-                  const h = hovered.current;
-                  if (!h) return;
-                  if (h.empty) {
-                    editor.chain().focus().setTextSelection(h.pos + 1).insertContent('/').run();
-                  } else {
-                    insertBlockBelowAndOpenMenu(editor, h.pos);
-                  }
-                }}
-              >
-                <Plus className="size-4" aria-hidden />
-              </button>
-              <div className="tk-handle-btn tk-handle-grip" aria-label="Drag to reorder" role="button" tabIndex={-1}>
-                <GripVertical className="size-4" aria-hidden />
-              </div>
-            </div>
-          </DragHandle>
-        </>
-      ) : null}
+      {editor ? <BubbleToolbar editor={editor} /> : null}
 
       {slash ? (
         <SlashMenu

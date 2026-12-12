@@ -5,10 +5,11 @@ export interface SlashItem {
   id: string;
   label: string;
   description: string;
+  group?: 'Basic blocks' | 'Database' | 'Embeds';
   /** Markdown shortcut shown on the right, if any. */
   shortcut?: string;
   keywords: string[];
-  /** 'divider' is a leaf node, everything else swaps/creates a textblock. */
+  /** 'divider' and 'atomBlock' are leaf nodes; everything else swaps/creates a textblock. */
   kind: { node: string; attrs?: Record<string, unknown> };
 }
 
@@ -24,7 +25,12 @@ export const SLASH_ITEMS: SlashItem[] = [
   { id: 'quote', label: 'Quote', description: 'Capture a quote', shortcut: '>', keywords: ['quote', 'blockquote', 'cite'], kind: { node: NODE.quote } },
   { id: 'callout', label: 'Callout', description: 'Highlight key notes with an icon', keywords: ['callout', 'note', 'info', 'tip', 'alert'], kind: { node: NODE.callout, attrs: { icon: '💡' } } },
   { id: 'code', label: 'Code', description: 'Monospace code snippet', shortcut: '```', keywords: ['code', 'snippet', 'pre', 'mono'], kind: { node: NODE.code, attrs: { language: 'plaintext' } } },
-  { id: 'divider', label: 'Divider', description: 'Visually divide blocks', shortcut: '---', keywords: ['divider', 'hr', 'line', 'rule', 'separator'], kind: { node: NODE.divider } },
+  { id: 'divider', label: 'Divider', description: 'Visually divide blocks', group: 'Basic blocks', shortcut: '---', keywords: ['divider', 'hr', 'line', 'rule', 'separator'], kind: { node: NODE.divider } },
+  { id: 'database_view', label: 'Table / Database', description: 'Inline database view', group: 'Database', keywords: ['database', 'table', 'view', 'board', 'inline'], kind: { node: NODE.atom, attrs: { blockType: 'database_view', content: { database_id: '', view_id: null } } } },
+  { id: 'kanban', label: 'Kanban board', description: 'Track cards across columns', group: 'Database', keywords: ['kanban', 'board', 'cards', 'columns'], kind: { node: NODE.atom, attrs: { blockType: 'kanban', content: { title: 'Board', columns: [{ id: 'todo', title: 'To do', cards: [] }, { id: 'doing', title: 'In progress', cards: [] }, { id: 'done', title: 'Done', cards: [] }] } } } },
+  { id: 'file', label: 'File / Upload', description: 'Attach a file or document', group: 'Embeds', keywords: ['file', 'upload', 'attachment', 'pdf', 'image'], kind: { node: NODE.atom, attrs: { blockType: 'file', content: { file_id: null } } } },
+  { id: 'reminder', label: 'Reminder', description: 'Set a task reminder with due date', group: 'Embeds', keywords: ['reminder', 'alarm', 'due', 'date'], kind: { node: NODE.atom, attrs: { blockType: 'reminder', content: { title: '', due_at: null, completed: false, note: '' } } } },
+  { id: 'child_page', label: 'Sub-page', description: 'Embed a link to a sub-page', group: 'Embeds', keywords: ['page', 'subpage', 'child', 'link'], kind: { node: NODE.atom, attrs: { blockType: 'child_page', content: { title: 'Untitled' } } } },
 ];
 
 /** Case-insensitive; label prefix first, then label substring, then keywords. */
