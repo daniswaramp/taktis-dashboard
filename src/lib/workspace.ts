@@ -290,8 +290,17 @@ export async function getPageWithBlocks(
   const missingFileIds = Array.from(
     new Set(
       blocks
-        .filter((b) => b.type === 'file' && typeof b.content?.file_id === 'string')
-        .map((b) => String(b.content.file_id))
+        .flatMap((b) => {
+          if (b.type === 'file' && typeof b.content?.file_id === 'string') {
+            return [String(b.content.file_id)];
+          }
+          if (b.type === 'file_folder' && Array.isArray(b.content?.items)) {
+            return (b.content.items as Array<{ file_id?: unknown }>)
+              .map((item) => (typeof item?.file_id === 'string' ? item.file_id : ''))
+              .filter(Boolean);
+          }
+          return [];
+        })
         .filter((id) => id.length > 0 && !existingFileIds.has(id))
     )
   );
@@ -1151,9 +1160,18 @@ export async function addBlocks(
   const inserted = ((data ?? []) as Block[]).map(serializeBlock);
   inserted.sort((a, b) => a.position - b.position);
 
-  const fileBlockPairs = inserted
-    .filter((b) => b.type === 'file' && typeof b.content?.file_id === 'string' && b.content.file_id)
-    .map((b) => ({ blockId: b.id, fileId: String(b.content.file_id) }));
+  const fileBlockPairs = inserted.flatMap((b) => {
+    if (b.type === 'file' && typeof b.content?.file_id === 'string' && b.content.file_id) {
+      return [{ blockId: b.id, fileId: String(b.content.file_id) }];
+    }
+    if (b.type === 'file_folder' && Array.isArray(b.content?.items)) {
+      return (b.content.items as Array<{ file_id?: unknown }>)
+        .map((item) => (typeof item?.file_id === 'string' ? item.file_id.trim() : ''))
+        .filter(Boolean)
+        .map((fileId) => ({ blockId: b.id, fileId }));
+    }
+    return [];
+  });
 
   if (fileBlockPairs.length > 0) {
     const fileIds = Array.from(new Set(fileBlockPairs.map((p) => p.fileId)));

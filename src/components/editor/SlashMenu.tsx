@@ -8,6 +8,7 @@ import {
   Code2,
   Database,
   FileText,
+  FolderOpen,
   Heading1,
   Heading2,
   Heading3,
@@ -40,6 +41,7 @@ const ICONS: Record<string, typeof Type> = {
   database_view: Database,
   kanban: Kanban,
   file: Paperclip,
+  file_folder: FolderOpen,
   reminder: Bell,
   child_page: FileText,
 };

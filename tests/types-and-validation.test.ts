@@ -51,13 +51,14 @@ describe('isTextEditableFile', () => {
 });
 
 describe('validateBlockContent', () => {
-  it('exposes all 18 expected block types', () => {
-    assert.equal(BLOCK_TYPES.length, 18);
+  it('exposes all 19 expected block types', () => {
+    assert.equal(BLOCK_TYPES.length, 19);
     assert.ok(BLOCK_TYPES.includes('paragraph'));
     assert.ok(BLOCK_TYPES.includes('table'));
     assert.ok(BLOCK_TYPES.includes('kanban'));
     assert.ok(BLOCK_TYPES.includes('reminder'));
     assert.ok(BLOCK_TYPES.includes('file'));
+    assert.ok(BLOCK_TYPES.includes('file_folder'));
   });
 
   it('validates kanban content', () => {
@@ -93,6 +94,21 @@ describe('validateBlockContent', () => {
       rows: [['A', 'B'], ['1', '2']],
       has_header: true,
     });
+    assert.deepEqual(
+      validateBlockContent('file_folder', {
+        title: 'Campaign Kit',
+        view: 'list',
+        categories: ['Pamphlets', 'pamphlets', 'PDFs'],
+        items: [{ file_id: 'f1', category: 'Pamphlets' }, { file_id: '' }],
+      }),
+      {
+        title: 'Campaign Kit',
+        description: '',
+        view: 'list',
+        categories: ['Pamphlets', 'PDFs'],
+        items: [{ file_id: 'f1', category: 'Pamphlets' }],
+      }
+    );
   });
 
   it('throws HttpError 400 when content is not an object', () => {

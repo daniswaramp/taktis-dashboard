@@ -3,9 +3,10 @@
 import { createContext, useContext } from 'react';
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
 import { Bell, Database, FileText, Plus, Puzzle, X } from 'lucide-react';
-import type { FileRecord, KanbanContent, Page, ReminderContent, TableContent } from '@/lib/types';
+import type { FileFolderContent, FileRecord, KanbanContent, Page, ReminderContent, TableContent } from '@/lib/types';
 import { DatabaseView } from '../DatabaseView';
 import { FileBlock } from '../FileBlock';
+import { FileFolderBlock } from '../FileFolderBlock';
 import { KanbanBlock } from '../KanbanBlock';
 import { PageIcon } from '../PageIconPicker';
 
@@ -281,6 +282,21 @@ export function AtomBlockView({ node, selected, updateAttributes }: ReactNodeVie
             ctx.onFilesUpdated(ctx.files.filter((f) => f.id !== id));
           }}
           onInsertMarkdownToPage={ctx.onInsertMarkdownToPage}
+        />
+      );
+      break;
+    }
+
+    case 'file_folder': {
+      const folderContent = content as unknown as FileFolderContent;
+      inner = (
+        <FileFolderBlock
+          pageId={ctx.pageId}
+          readOnly={ctx.readOnly}
+          content={folderContent}
+          files={ctx.files}
+          onChange={(next) => setContent(next as unknown as Record<string, unknown>)}
+          onFilesUpdated={ctx.onFilesUpdated}
         />
       );
       break;

@@ -89,6 +89,17 @@ export const SAMPLE_BLOCKS: BlockLike[] = [
     content: { title: 'Review hasil uji iklan', due_at: '2026-12-12T09:00:00.000Z', completed: false, note: '' },
   },
   { id: '11111111-0000-4000-8000-000000000012', type: 'file', content: { file_id: '22222222-0000-4000-8000-000000000001' } },
+  {
+    id: '11111111-0000-4000-8000-000000000018',
+    type: 'file_folder',
+    content: {
+      title: 'Marketing Assets',
+      description: 'Pamphlets and campaign docs',
+      view: 'grid',
+      categories: ['Pamphlets', 'Docs'],
+      items: [{ file_id: '22222222-0000-4000-8000-000000000001', category: 'Pamphlets' }],
+    },
+  },
   { id: '11111111-0000-4000-8000-000000000013', type: 'child_page', content: { child_page_id: '33333333-0000-4000-8000-000000000001' } },
   {
     id: '11111111-0000-4000-8000-000000000014',

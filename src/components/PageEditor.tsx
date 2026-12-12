@@ -70,6 +70,8 @@ function getDefaultContent(type: BlockType): Record<string, unknown> {
       return { title: '', due_at: null, completed: false, note: '' };
     case 'file':
       return { file_id: null };
+    case 'file_folder':
+      return { title: 'File Folder', description: '', view: 'grid', categories: [], items: [] };
     case 'child_page':
       return { title: 'Untitled' };
     case 'database_view':

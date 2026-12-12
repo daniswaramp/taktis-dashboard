@@ -18,6 +18,7 @@ export const BLOCK_TYPES = [
   'kanban',
   'reminder',
   'file',
+  'file_folder',
   'database_view',
 ] as const;
 
@@ -198,6 +199,22 @@ export interface Block {
   updated_by?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface FileFolderItem {
+  file_id: string;
+  category?: string;
+  caption?: string;
+}
+
+export type FileFolderViewMode = 'grid' | 'list' | 'compact';
+
+export interface FileFolderContent {
+  title: string;
+  description?: string;
+  view: FileFolderViewMode;
+  categories?: string[];
+  items: FileFolderItem[];
 }
 
 export const TASK_STATUSES = ['todo', 'in_progress', 'review', 'done'] as const;
@@ -744,6 +761,42 @@ export function validateBlockContent(
         throw new HttpError(400, 'file_id must be a string or null', 'INVALID_BLOCK_CONTENT');
       }
       return { file_id: obj.file_id.trim() || null };
+    }
+    case 'file_folder': {
+      const title = readOptionalString(obj, 'title', 'File Folder').trim() || 'File Folder';
+      const description = readOptionalString(obj, 'description', '').trim();
+      const rawView = obj.view;
+      const view: FileFolderViewMode =
+        rawView === 'list' || rawView === 'compact' || rawView === 'grid' ? rawView : 'grid';
+      const seenCats = new Set<string>();
+      const categories: string[] = [];
+      if (Array.isArray(obj.categories)) {
+        for (const c of obj.categories) {
+          if (typeof c !== 'string') continue;
+          const trimmed = c.trim();
+          if (!trimmed || seenCats.has(trimmed.toLowerCase())) continue;
+          seenCats.add(trimmed.toLowerCase());
+          categories.push(trimmed);
+        }
+      }
+      const items: FileFolderItem[] = [];
+      if (Array.isArray(obj.items)) {
+        for (const rawItem of obj.items) {
+          if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+          const rec = rawItem as Record<string, unknown>;
+          const fileId = typeof rec.file_id === 'string' ? rec.file_id.trim() : '';
+          if (!fileId) continue;
+          const item: FileFolderItem = { file_id: fileId };
+          if (typeof rec.category === 'string' && rec.category.trim()) {
+            item.category = rec.category.trim();
+          }
+          if (typeof rec.caption === 'string' && rec.caption.trim()) {
+            item.caption = rec.caption.trim();
+          }
+          items.push(item);
+        }
+      }
+      return { title, description, view, categories, items };
     }
     case 'database_view': {
       const databaseId = readOptionalString(obj, 'database_id', '').trim();
