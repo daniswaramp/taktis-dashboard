@@ -6,6 +6,7 @@ import {
   Home,
   Inbox,
   Kanban,
+  Keyboard,
   LayoutTemplate,
   PanelLeftClose,
   Plus,
@@ -56,6 +57,7 @@ export interface SidebarProps {
   onTrashOpenPage: (pageId: string) => void;
   onTrashRestored: (page: Page) => void;
   onTrashPurged: (pageId: string) => void;
+  onOpenShortcuts?: () => void;
 }
 
 const NAV_ITEM =
@@ -529,6 +531,14 @@ export function Sidebar(props: SidebarProps) {
             expanded={panel === 'trash'}
             onClick={() => setPanel((p) => (p === 'trash' ? 'none' : 'trash'))}
           />
+          {props.onOpenShortcuts && (
+            <NavItem
+              icon={<Keyboard className="h-4 w-4" />}
+              label="Shortcuts"
+              shortcut="?"
+              onClick={() => props.onOpenShortcuts?.()}
+            />
+          )}
         </div>
       </aside>
     </>

@@ -5,7 +5,7 @@ export interface SlashItem {
   id: string;
   label: string;
   description: string;
-  group?: 'Basic blocks' | 'Database' | 'Embeds';
+  group?: 'Basic blocks' | 'Layout' | 'Database' | 'Embeds';
   /** Markdown shortcut shown on the right, if any. */
   shortcut?: string;
   keywords: string[];
@@ -27,6 +27,63 @@ export const SLASH_ITEMS: SlashItem[] = [
   { id: 'callout', label: 'Callout', description: 'Highlight key notes with an icon', keywords: ['callout', 'note', 'info', 'tip', 'alert'], kind: { node: NODE.callout, attrs: { icon: '💡' } } },
   { id: 'code', label: 'Code', description: 'Monospace code snippet', shortcut: '```', keywords: ['code', 'snippet', 'pre', 'mono'], kind: { node: NODE.code, attrs: { language: 'plaintext' } } },
   { id: 'divider', label: 'Divider', description: 'Visually divide blocks', group: 'Basic blocks', shortcut: '---', keywords: ['divider', 'hr', 'line', 'rule', 'separator'], kind: { node: NODE.divider } },
+  {
+    id: 'col_1',
+    label: '1 Column',
+    description: 'Single-column content container',
+    group: 'Layout',
+    keywords: ['column', '1 column', 'one column', 'container', 'splitter', 'layout'],
+    kind: {
+      node: NODE.atom,
+      attrs: {
+        blockType: 'columns',
+        content: { count: 1, widths: [100], columns: [{ id: 'col-1', items: [] }] },
+      },
+    },
+  },
+  {
+    id: 'col_2',
+    label: '2 Columns',
+    description: 'Two-column resizable side-by-side splitter',
+    group: 'Layout',
+    keywords: ['columns', '2 columns', 'two columns', 'split', 'splitter', 'side by side', 'layout'],
+    kind: {
+      node: NODE.atom,
+      attrs: {
+        blockType: 'columns',
+        content: {
+          count: 2,
+          widths: [50, 50],
+          columns: [
+            { id: 'col-1', items: [] },
+            { id: 'col-2', items: [] },
+          ],
+        },
+      },
+    },
+  },
+  {
+    id: 'col_3',
+    label: '3 Columns',
+    description: 'Three-column resizable side-by-side splitter',
+    group: 'Layout',
+    keywords: ['columns', '3 columns', 'three columns', 'split', 'splitter', 'grid', 'layout'],
+    kind: {
+      node: NODE.atom,
+      attrs: {
+        blockType: 'columns',
+        content: {
+          count: 3,
+          widths: [33.34, 33.33, 33.33],
+          columns: [
+            { id: 'col-1', items: [] },
+            { id: 'col-2', items: [] },
+            { id: 'col-3', items: [] },
+          ],
+        },
+      },
+    },
+  },
   { id: 'database_view', label: 'Table / Database', description: 'Inline database view', group: 'Database', keywords: ['database', 'table', 'view', 'board', 'inline'], kind: { node: NODE.atom, attrs: { blockType: 'database_view', content: { database_id: '', view_id: null } } } },
   { id: 'kanban', label: 'Kanban board', description: 'Track cards across columns', group: 'Database', keywords: ['kanban', 'board', 'cards', 'columns'], kind: { node: NODE.atom, attrs: { blockType: 'kanban', content: { title: 'Board', columns: [{ id: 'todo', title: 'To do', cards: [] }, { id: 'doing', title: 'In progress', cards: [] }, { id: 'done', title: 'Done', cards: [] }] } } } },
   { id: 'file', label: 'File / Upload', description: 'Attach a file or document', group: 'Embeds', keywords: ['file', 'upload', 'attachment', 'pdf', 'image'], kind: { node: NODE.atom, attrs: { blockType: 'file', content: { file_id: null } } } },

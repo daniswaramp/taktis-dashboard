@@ -299,6 +299,16 @@ export async function getPageWithBlocks(
               .map((item) => (typeof item?.file_id === 'string' ? item.file_id : ''))
               .filter(Boolean);
           }
+          if (b.type === 'columns' && Array.isArray(b.content?.columns)) {
+            return (b.content.columns as Array<{ items?: Array<{ file_id?: unknown }> }>).flatMap(
+              (col) =>
+                Array.isArray(col?.items)
+                  ? col.items
+                      .map((it) => (typeof it?.file_id === 'string' ? it.file_id : ''))
+                      .filter(Boolean)
+                  : []
+            );
+          }
           return [];
         })
         .filter((id) => id.length > 0 && !existingFileIds.has(id))
@@ -1168,6 +1178,17 @@ export async function addBlocks(
       return (b.content.items as Array<{ file_id?: unknown }>)
         .map((item) => (typeof item?.file_id === 'string' ? item.file_id.trim() : ''))
         .filter(Boolean)
+        .map((fileId) => ({ blockId: b.id, fileId }));
+    }
+    if (b.type === 'columns' && Array.isArray(b.content?.columns)) {
+      return (b.content.columns as Array<{ items?: Array<{ file_id?: unknown }> }>)
+        .flatMap((col) =>
+          Array.isArray(col?.items)
+            ? col.items
+                .map((it) => (typeof it?.file_id === 'string' ? it.file_id.trim() : ''))
+                .filter(Boolean)
+            : []
+        )
         .map((fileId) => ({ blockId: b.id, fileId }));
     }
     return [];

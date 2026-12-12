@@ -2,8 +2,10 @@
 
 import { createContext, useContext } from 'react';
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
-import { Bell, Database, FileText, Plus, Puzzle, X } from 'lucide-react';
-import type { FileFolderContent, FileRecord, KanbanContent, Page, ReminderContent, TableContent } from '@/lib/types';
+import { ArrowDownToLine, ArrowUpToLine, Bell, Database, FileText, Plus, Puzzle, Trash2, X } from 'lucide-react';
+import { NODE } from '@/lib/editor/blockDoc';
+import type { ColumnsContent, FileFolderContent, FileRecord, KanbanContent, Page, ReminderContent, TableContent } from '@/lib/types';
+import { ColumnsBlock } from '../ColumnsBlock';
 import { DatabaseView } from '../DatabaseView';
 import { FileBlock } from '../FileBlock';
 import { FileFolderBlock } from '../FileFolderBlock';
@@ -46,7 +48,7 @@ function fromDatetimeLocalValue(value: string): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-export function AtomBlockView({ node, selected, updateAttributes }: ReactNodeViewProps) {
+export function AtomBlockView({ node, selected, updateAttributes, editor, getPos }: ReactNodeViewProps) {
   const ctx = useContext(EditorEmbedContext);
   const type = String(node.attrs.blockType);
   const blockId = String(node.attrs.blockId ?? '');
@@ -55,6 +57,29 @@ export function AtomBlockView({ node, selected, updateAttributes }: ReactNodeVie
   const setContent = (nextContent: Record<string, unknown>) => {
     if (ctx.readOnly) return;
     updateAttributes({ content: nextContent });
+  };
+
+  const insertLineAround = (where: 'above' | 'below') => {
+    if (ctx.readOnly || typeof getPos !== 'function') return;
+    const pos = getPos();
+    if (typeof pos !== 'number' || pos < 0) return;
+    const insertPos = where === 'above' ? pos : pos + node.nodeSize;
+    editor
+      .chain()
+      .insertContentAt(insertPos, { type: NODE.paragraph, attrs: { blockId: null, extra: null } })
+      .focus(insertPos + 1)
+      .run();
+  };
+
+  const removeThisBlock = () => {
+    if (ctx.readOnly || typeof getPos !== 'function') return;
+    const pos = getPos();
+    if (typeof pos !== 'number' || pos < 0) return;
+    editor
+      .chain()
+      .deleteRange({ from: pos, to: pos + node.nodeSize })
+      .focus()
+      .run();
   };
 
   let inner: React.ReactNode;
@@ -302,6 +327,21 @@ export function AtomBlockView({ node, selected, updateAttributes }: ReactNodeVie
       break;
     }
 
+    case 'columns': {
+      const columnsContent = content as unknown as ColumnsContent;
+      inner = (
+        <ColumnsBlock
+          pageId={ctx.pageId}
+          readOnly={ctx.readOnly}
+          content={columnsContent}
+          files={ctx.files}
+          onChange={(next) => setContent(next as unknown as Record<string, unknown>)}
+          onFilesUpdated={ctx.onFilesUpdated}
+        />
+      );
+      break;
+    }
+
     case 'reminder': {
       const rem = content as unknown as ReminderContent;
       inner = (
@@ -375,10 +415,44 @@ export function AtomBlockView({ node, selected, updateAttributes }: ReactNodeVie
 
   return (
     <NodeViewWrapper
-      className={`tk-block tk-atom my-1.5 rounded-lg ${selected ? 'ring-2 ring-accent/60' : ''}`}
+      className={`tk-block tk-atom group/atom relative my-1.5 rounded-lg ${selected ? 'ring-2 ring-accent/60' : ''}`}
       data-block-type={type}
       contentEditable={false}
     >
+      {!ctx.readOnly && (
+        <div
+          contentEditable={false}
+          className="absolute -top-3 left-2 z-20 flex items-center gap-0.5 rounded-full border border-line bg-surface/95 px-1 py-0.5 text-[10.5px] text-fg-secondary opacity-0 shadow-xs transition-opacity group-hover/atom:opacity-100 focus-within:opacity-100"
+        >
+          <button
+            type="button"
+            title="Insert text line above (Shift+Enter)"
+            onClick={() => insertLineAround('above')}
+            className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 hover:bg-hover hover:text-fg"
+          >
+            <ArrowUpToLine className="h-3 w-3" aria-hidden />
+            <span>Above</span>
+          </button>
+          <button
+            type="button"
+            title="Insert text line below (Enter)"
+            onClick={() => insertLineAround('below')}
+            className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 hover:bg-hover hover:text-fg"
+          >
+            <ArrowDownToLine className="h-3 w-3" aria-hidden />
+            <span>Below</span>
+          </button>
+          <button
+            type="button"
+            title="Delete block"
+            aria-label="Delete block"
+            onClick={removeThisBlock}
+            className="inline-flex items-center rounded-full p-0.5 text-danger-fg hover:bg-danger-subtle"
+          >
+            <Trash2 className="h-3 w-3" aria-hidden />
+          </button>
+        </div>
+      )}
       {inner}
     </NodeViewWrapper>
   );

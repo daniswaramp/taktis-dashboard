@@ -21,7 +21,7 @@ import CodeBlock from '@tiptap/extension-code-block';
 import Heading from '@tiptap/extension-heading';
 import HorizontalRule from '@tiptap/extension-horizontal-rule';
 import Placeholder from '@tiptap/extension-placeholder';
-import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
+import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import type { Node as PMNodeType, NodeType } from '@tiptap/pm/model';
 import StarterKit from '@tiptap/starter-kit';
 import { defaultNewId, NODE } from './blockDoc';
@@ -483,11 +483,31 @@ export const BlockKeymap = Extension.create({
   name: 'blockKeymap',
   priority: 1000,
   addKeyboardShortcuts() {
+    const insertParagraphAndFocus = (editor: Editor, atPos: number): boolean => {
+      const { state } = editor;
+      const paraType = state.schema.nodes[NODE.paragraph];
+      if (!paraType) return false;
+      const para = paraType.create({ blockId: null, extra: null });
+      let tr = state.tr.insert(atPos, para);
+      tr = tr.setSelection(TextSelection.create(tr.doc, atPos + 1));
+      editor.view.dispatch(tr.scrollIntoView());
+      editor.view.focus();
+      return true;
+    };
+
     return {
       Enter: ({ editor }) => {
         const { state } = editor;
         const { selection, schema } = state;
+        // Selected atom/divider block (e.g. [File 1]): Enter creates a typing line right after it.
+        if (selection instanceof NodeSelection) {
+          return insertParagraphAndFocus(editor, selection.to);
+        }
         const { $from, empty } = selection;
+        // GapCursor sitting directly at doc depth (e.g. between [File 1] and [File 2]): Enter inserts a paragraph here.
+        if (empty && $from.depth === 0) {
+          return insertParagraphAndFocus(editor, $from.pos);
+        }
         if (!empty || $from.depth !== 1) return false;
         const node = $from.parent;
         const name = node.type.name;
@@ -512,6 +532,13 @@ export const BlockKeymap = Extension.create({
           return true;
         }
         void schema;
+        return false;
+      },
+      'Shift-Enter': ({ editor }) => {
+        const { selection } = editor.state;
+        if (selection instanceof NodeSelection) {
+          return insertParagraphAndFocus(editor, selection.from);
+        }
         return false;
       },
       Backspace: ({ editor }) => {

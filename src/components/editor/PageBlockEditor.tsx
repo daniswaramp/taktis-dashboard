@@ -28,6 +28,7 @@ import { AtomBlockView, EditorEmbedContext } from './AtomBlockView';
 import { BubbleToolbar } from './BubbleToolbar';
 import { DragHandleGutter } from './DragHandleGutter';
 import { MentionMenu } from './MentionMenu';
+import { extractOutlineHeadings, PageOutline, type OutlineHeading } from './PageOutline';
 import {
   buildMentionItems,
   MentionCommand,
@@ -214,6 +215,7 @@ export function PageBlockEditor({
   onFilesUpdatedRef.current = onFilesUpdated;
 
   const [uploadNotice, setUploadNotice] = useState<{ kind: 'uploading' | 'error'; message: string } | null>(null);
+  const [outlineHeadings, setOutlineHeadings] = useState<OutlineHeading[]>([]);
 
   const [slash, setSlash] = useState<SuggestionState<SlashItem> | null>(null);
   const slashRef = useRef<SuggestionState<SlashItem> | null>(null);
@@ -400,6 +402,7 @@ export function PageBlockEditor({
         },
       },
       onUpdate: ({ editor: e }: { editor: Editor }) => {
+        setOutlineHeadings(extractOutlineHeadings(e));
         scheduleSaveRef.current(e);
       },
       onSelectionUpdate: ({ editor: e }: { editor: Editor }) => {
@@ -417,6 +420,10 @@ export function PageBlockEditor({
 
   const editor = useEditor(editorOptions);
   editorRef.current = editor;
+
+  useEffect(() => {
+    setOutlineHeadings(extractOutlineHeadings(editor));
+  }, [editor, pageId, blocks]);
 
   const insertMarkdownToPage = useCallback(
     async (markdown: string) => {
@@ -662,6 +669,31 @@ export function PageBlockEditor({
           </div>
         )}
         <EditorContent editor={editor} />
+        {editor && !readOnly && (
+          <div
+            aria-hidden="true"
+            onClick={() => {
+              if (!editor || editor.isDestroyed) return;
+              const { doc, schema } = editor.state;
+              const last = doc.lastChild;
+              if (!last || !last.isTextblock) {
+                const pos = doc.content.size;
+                const paraType = schema.nodes[NODE.paragraph];
+                if (paraType) {
+                  editor
+                    .chain()
+                    .insertContentAt(pos, { type: NODE.paragraph, attrs: { blockId: null, extra: null } })
+                    .focus(pos + 1)
+                    .run();
+                  return;
+                }
+              }
+              editor.chain().focus('end').run();
+            }}
+            className="min-h-[84px] cursor-text"
+          />
+        )}
+        <PageOutline headings={outlineHeadings} editor={editor} />
         {editor && !readOnly && (
           <>
             <BubbleToolbar

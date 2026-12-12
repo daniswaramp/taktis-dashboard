@@ -51,14 +51,15 @@ describe('isTextEditableFile', () => {
 });
 
 describe('validateBlockContent', () => {
-  it('exposes all 19 expected block types', () => {
-    assert.equal(BLOCK_TYPES.length, 19);
+  it('exposes all 20 expected block types', () => {
+    assert.equal(BLOCK_TYPES.length, 20);
     assert.ok(BLOCK_TYPES.includes('paragraph'));
     assert.ok(BLOCK_TYPES.includes('table'));
     assert.ok(BLOCK_TYPES.includes('kanban'));
     assert.ok(BLOCK_TYPES.includes('reminder'));
     assert.ok(BLOCK_TYPES.includes('file'));
     assert.ok(BLOCK_TYPES.includes('file_folder'));
+    assert.ok(BLOCK_TYPES.includes('columns'));
   });
 
   it('validates kanban content', () => {
@@ -107,6 +108,25 @@ describe('validateBlockContent', () => {
         view: 'list',
         categories: ['Pamphlets', 'PDFs'],
         items: [{ file_id: 'f1', category: 'Pamphlets' }],
+      }
+    );
+    assert.deepEqual(
+      validateBlockContent('columns', {
+        count: 3,
+        widths: [30, 40, 30],
+        columns: [
+          { id: 'c1', items: [{ id: 'i1', type: 'heading', text: 'Col 1' }] },
+          { id: 'c2', items: [{ id: 'i2', type: 'todo', text: 'Check' }] },
+        ],
+      }),
+      {
+        count: 3,
+        widths: [30, 40, 30],
+        columns: [
+          { id: 'c1', items: [{ id: 'i1', type: 'heading', text: 'Col 1' }] },
+          { id: 'c2', items: [{ id: 'i2', type: 'todo', text: 'Check', checked: false }] },
+          { id: 'col-3', items: [] },
+        ],
       }
     );
   });

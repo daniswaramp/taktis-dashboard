@@ -26,6 +26,7 @@ import { HomeView } from './shell/HomeView';
 import { InboxPanel, type ReminderItem } from './shell/InboxPanel';
 import { SearchDialog } from './shell/SearchDialog';
 import { SettingsModal } from './shell/SettingsModal';
+import { ShortcutsModal } from './shell/ShortcutsModal';
 import { Sidebar } from './shell/Sidebar';
 import { TasksView } from './shell/TasksView';
 import { TopBar } from './shell/TopBar';
@@ -109,6 +110,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [activeView, setActiveView] = useState<'home' | 'tasks' | 'page'>('home');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [notionImportOpen, setNotionImportOpen] = useState(false);
 
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
@@ -630,29 +632,63 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const openSettings = useCallback(() => setSettingsOpen(true), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
-  // Global shortcuts: Cmd/Ctrl+K or P search, Cmd/Ctrl+\ sidebar, Cmd/Ctrl+, settings.
+  // Global shortcuts: Cmd/Ctrl+K or P search, Cmd/Ctrl+\ sidebar, Cmd/Ctrl+, settings, Cmd/Ctrl+/ or ? shortcuts, Cmd/Ctrl+L copy link, Cmd/Ctrl+D duplicate.
   const { toggleCollapsed } = layout;
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      const key = e.key.toLowerCase();
-      if (key === 'k' || key === 'p') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) {
+        const key = e.key.toLowerCase();
+        if (key === 'k' || key === 'p') {
+          e.preventDefault();
+          setSearchOpen((prev) => {
+            if (!prev) void loadAllFiles();
+            return !prev;
+          });
+        } else if (e.key === '\\') {
+          e.preventDefault();
+          toggleCollapsed();
+        } else if (e.key === ',') {
+          e.preventDefault();
+          setSettingsOpen(true);
+        } else if (e.key === '/') {
+          e.preventDefault();
+          setShortcutsOpen((prev) => !prev);
+        } else if (key === 'l' && activePageIdRef.current) {
+          e.preventDefault();
+          const url = new URL(window.location.href);
+          url.search = '';
+          url.hash = '';
+          url.searchParams.set('page', activePageIdRef.current);
+          void navigator.clipboard?.writeText(url.toString());
+          toast({ message: 'Link copied' });
+        } else if (key === 'd' && activePageIdRef.current) {
+          e.preventDefault();
+          const pid = activePageIdRef.current;
+          void fetch(`/api/v1/pages/${pid}/duplicate`, { method: 'POST' })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data: { page?: Page } | null) => {
+              if (data?.page) {
+                void loadPages();
+                toast({ message: 'Page duplicated' });
+              }
+            });
+        }
+        return;
+      }
+
+      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+          return;
+        }
         e.preventDefault();
-        setSearchOpen((prev) => {
-          if (!prev) void loadAllFiles();
-          return !prev;
-        });
-      } else if (e.key === '\\') {
-        e.preventDefault();
-        toggleCollapsed();
-      } else if (e.key === ',') {
-        e.preventDefault();
-        setSettingsOpen(true);
+        setShortcutsOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggleCollapsed, loadAllFiles]);
+  }, [toggleCollapsed, loadAllFiles, loadPages, toast]);
 
   const handleSignOut = async () => {
     const supabase = getBrowserClient();
@@ -1145,6 +1181,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
             if (activePageIdRef.current === purgedId) leavePage(purgedId);
           });
         }}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
       />
 
       {inboxOpen && (
@@ -1335,6 +1372,11 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         userEmail={userEmail}
         onClose={closeSettings}
         onError={reportError}
+      />
+
+      <ShortcutsModal
+        open={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
       />
 
       <NotionImportModal

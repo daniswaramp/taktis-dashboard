@@ -19,6 +19,7 @@ export const BLOCK_TYPES = [
   'reminder',
   'file',
   'file_folder',
+  'columns',
   'database_view',
 ] as const;
 
@@ -215,6 +216,28 @@ export interface FileFolderContent {
   view: FileFolderViewMode;
   categories?: string[];
   items: FileFolderItem[];
+}
+
+export type ColumnItemType = 'text' | 'heading' | 'todo' | 'callout' | 'file';
+
+export interface ColumnCellItem {
+  id: string;
+  type: ColumnItemType;
+  text?: string;
+  checked?: boolean;
+  icon?: string;
+  file_id?: string | null;
+}
+
+export interface ColumnPane {
+  id: string;
+  items: ColumnCellItem[];
+}
+
+export interface ColumnsContent {
+  count: 1 | 2 | 3;
+  widths?: number[];
+  columns: ColumnPane[];
 }
 
 export const TASK_STATUSES = ['todo', 'in_progress', 'review', 'done'] as const;
@@ -797,6 +820,69 @@ export function validateBlockContent(
         }
       }
       return { title, description, view, categories, items };
+    }
+    case 'columns': {
+      const rawCount = Number(obj.count);
+      const count: 1 | 2 | 3 = rawCount === 1 ? 1 : rawCount === 3 ? 3 : 2;
+      const rawColumns = Array.isArray(obj.columns) ? obj.columns : [];
+      const columns: ColumnPane[] = [];
+      const targetLen = Math.max(count, Math.min(rawColumns.length, 3));
+      for (let i = 0; i < targetLen; i++) {
+        const rawPane = rawColumns[i];
+        const paneObj =
+          rawPane && typeof rawPane === 'object' && !Array.isArray(rawPane)
+            ? (rawPane as Record<string, unknown>)
+            : {};
+        const paneId =
+          typeof paneObj.id === 'string' && paneObj.id.trim()
+            ? paneObj.id.trim()
+            : `col-${i + 1}`;
+        const rawItems = Array.isArray(paneObj.items) ? paneObj.items : [];
+        const items: ColumnCellItem[] = [];
+        for (let j = 0; j < rawItems.length; j++) {
+          const rawItem = rawItems[j];
+          if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) continue;
+          const itemObj = rawItem as Record<string, unknown>;
+          const itemType: ColumnItemType =
+            itemObj.type === 'heading' ||
+            itemObj.type === 'todo' ||
+            itemObj.type === 'callout' ||
+            itemObj.type === 'file'
+              ? itemObj.type
+              : 'text';
+          const itemId =
+            typeof itemObj.id === 'string' && itemObj.id.trim()
+              ? itemObj.id.trim()
+              : `${paneId}-item-${j + 1}`;
+          const item: ColumnCellItem = { id: itemId, type: itemType };
+          if (itemType === 'file') {
+            item.file_id =
+              typeof itemObj.file_id === 'string' && itemObj.file_id.trim()
+                ? itemObj.file_id.trim()
+                : null;
+          } else {
+            item.text = typeof itemObj.text === 'string' ? itemObj.text : '';
+            if (itemType === 'todo') item.checked = Boolean(itemObj.checked);
+            if (itemType === 'callout') {
+              item.icon =
+                typeof itemObj.icon === 'string' && itemObj.icon.trim()
+                  ? itemObj.icon.trim()
+                  : '💡';
+            }
+          }
+          items.push(item);
+        }
+        columns.push({ id: paneId, items });
+      }
+      const result: ColumnsContent = { count, columns };
+      if (
+        Array.isArray(obj.widths) &&
+        obj.widths.length === count &&
+        obj.widths.every((w) => typeof w === 'number' && Number.isFinite(w) && w >= 10)
+      ) {
+        result.widths = obj.widths;
+      }
+      return result as unknown as Record<string, unknown>;
     }
     case 'database_view': {
       const databaseId = readOptionalString(obj, 'database_id', '').trim();

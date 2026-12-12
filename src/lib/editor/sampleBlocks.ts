@@ -100,6 +100,18 @@ export const SAMPLE_BLOCKS: BlockLike[] = [
       items: [{ file_id: '22222222-0000-4000-8000-000000000001', category: 'Pamphlets' }],
     },
   },
+  {
+    id: '11111111-0000-4000-8000-000000000019',
+    type: 'columns',
+    content: {
+      count: 2,
+      widths: [50, 50],
+      columns: [
+        { id: 'c1', items: [{ id: 'ci1', type: 'text', text: 'Kolom kiri' }] },
+        { id: 'c2', items: [{ id: 'ci2', type: 'todo', text: 'Checklist kanan', checked: false }] },
+      ],
+    },
+  },
   { id: '11111111-0000-4000-8000-000000000013', type: 'child_page', content: { child_page_id: '33333333-0000-4000-8000-000000000001' } },
   {
     id: '11111111-0000-4000-8000-000000000014',

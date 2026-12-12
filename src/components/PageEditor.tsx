@@ -72,6 +72,15 @@ function getDefaultContent(type: BlockType): Record<string, unknown> {
       return { file_id: null };
     case 'file_folder':
       return { title: 'File Folder', description: '', view: 'grid', categories: [], items: [] };
+    case 'columns':
+      return {
+        count: 2,
+        widths: [50, 50],
+        columns: [
+          { id: 'col-1', items: [] },
+          { id: 'col-2', items: [] },
+        ],
+      };
     case 'child_page':
       return { title: 'Untitled' };
     case 'database_view':

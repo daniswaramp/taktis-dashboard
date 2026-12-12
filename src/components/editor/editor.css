@@ -113,8 +113,9 @@
 .tk-editor hr { border: 0; border-top: 1px solid var(--border-strong); margin: 14px 2px; }
 
 /* Selection of atom / divider nodes */
-.tk-editor .ProseMirror-selectednode { outline: 2px solid var(--selection); outline-offset: 1px; border-radius: 4px; }
-.tk-editor .ProseMirror-gapcursor::after { border-top-color: var(--text); }
+.tk-editor .ProseMirror-selectednode { outline: 2px solid var(--selection); outline-offset: 2px; border-radius: 6px; }
+.tk-editor .ProseMirror-gapcursor { position: relative; display: block; width: 100%; height: 8px; }
+.tk-editor .ProseMirror-gapcursor::after { left: 0; right: 0; top: 3px; width: 100%; border-top: 2px solid var(--accent); }
 
 /* Inline marks */
 .tk-editor .tk-link { color: inherit; text-decoration: underline; text-decoration-color: var(--text-tertiary); text-underline-offset: 2px; cursor: pointer; }
@@ -154,4 +155,4 @@
 .drag-handle.hide { opacity: 0; pointer-events: none; }
 
 /* Atom placeholder cards (React node view) */
-.tk-editor .tk-atom { margin: 4px 0; padding: 8px 12px; }
+.tk-editor .tk-atom { margin: 8px 0; padding: 2px 0; position: relative; }
