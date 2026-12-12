@@ -26,6 +26,12 @@ alter table public.pages add column if not exists updated_by text;
 alter table public.pages add column if not exists deleted_at timestamptz;
 alter table public.pages add column if not exists deleted_by text;
 
+-- Favorites: `favorited_at` is non-null while a page is starred in the sidebar. Favorites are shared by
+-- everyone in the workspace (single workspace; API keys and OAuth clients are not tied to one person).
+alter table public.pages add column if not exists favorited_at timestamptz;
+alter table public.pages add column if not exists favorited_by text;
+create index if not exists pages_favorited_at_idx on public.pages (favorited_at) where favorited_at is not null;
+
 create table if not exists public.blocks (
   id uuid primary key default gen_random_uuid(),
   page_id uuid not null references public.pages(id) on delete cascade,
@@ -152,11 +158,30 @@ begin
 end;
 $$;
 
+-- Pages: starring or un-starring a page changes only favorited_at/favorited_by and must not count as an
+-- edit, so "Edited 5m ago" in the top bar keeps meaning the last real content change.
+create or replace function public.set_pages_updated_at()
+returns trigger
+language plpgsql
+as $$
+begin
+  if (to_jsonb(new) - 'updated_at' - 'favorited_at' - 'favorited_by')
+       is not distinct from (to_jsonb(old) - 'updated_at' - 'favorited_at' - 'favorited_by')
+     and (new.favorited_at is distinct from old.favorited_at
+          or new.favorited_by is distinct from old.favorited_by) then
+    new.updated_at = old.updated_at;
+  else
+    new.updated_at = now();
+  end if;
+  return new;
+end;
+$$;
+
 drop trigger if exists set_pages_updated_at on public.pages;
 create trigger set_pages_updated_at
   before update on public.pages
   for each row
-  execute function public.set_updated_at();
+  execute function public.set_pages_updated_at();
 
 drop trigger if exists set_blocks_updated_at on public.blocks;
 create trigger set_blocks_updated_at

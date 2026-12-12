@@ -1,108 +1,75 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Check, ChevronsUpDown, Download, LogOut, Settings } from 'lucide-react';
-import { THEME_OPTIONS } from '@/lib/theme';
+import { Check, ChevronRight, ChevronsUpDown, Download, LogOut, Moon, Settings, Sun } from 'lucide-react';
+import { THEME_OPTIONS, type ThemeSetting } from '@/lib/theme';
 import { TaktisLogo } from './ui/TaktisLogo';
+import { FloatingMenu, MenuItem, MenuSeparator } from './ui/FloatingMenu';
 import { useTheme } from './ui/useTheme';
 
 const WORKSPACE_NAME = 'Taktis';
 
-const ITEM_CLASS =
-  'btn-press flex w-full items-center gap-2.5 rounded-[4px] px-2 py-[5px] text-left text-[13.5px] text-fg outline-none hover:bg-hover focus-visible:bg-active';
+const THEME_ICON: Record<ThemeSetting, typeof Sun> = {
+  light: Sun,
+  dark: Moon,
+  // The mockup uses the cog for "System".
+  system: Settings,
+};
+
+/** Shortcut hint for opening Settings, matching the platform's modifier key. */
+function useSettingsShortcutHint(): string {
+  const [hint, setHint] = useState('Ctrl+,');
+  useEffect(() => {
+    if (/mac|iphone|ipad/i.test(navigator.platform)) setHint('⌘,');
+  }, []);
+  return hint;
+}
 
 /**
- * Notion-style workspace switcher: logo + workspace name + chevron. Opens a
- * menu with account/workspace actions. Keyboard: Enter/Space/ArrowDown open,
- * arrows/Home/End move, Esc closes and returns focus to the trigger.
+ * Notion-style workspace switcher: logo + workspace name + chevrons. Opens a menu with the
+ * workspace and account (logo, name, email), Settings, a Theme submenu, Import from Notion
+ * and Log out. Keyboard: Enter/Space/ArrowDown open, arrows move, ArrowRight/Enter on Theme
+ * opens its submenu, Esc closes one level and returns focus.
  */
 export function WorkspaceSwitcher({
   userEmail,
   onOpenSettings,
   onImportFromNotion,
   onSignOut,
+  menuAnchorRef,
 }: {
   userEmail: string;
   onOpenSettings: () => void;
   onImportFromNotion: () => void;
   onSignOut: () => void;
+  /** Element the menu is aligned to (the whole sidebar header row). Defaults to the trigger. */
+  menuAnchorRef?: React.RefObject<HTMLElement | null>;
 }) {
   const [open, setOpen] = useState(false);
-  const { setting, setTheme } = useTheme();
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [themeByKeyboard, setThemeByKeyboard] = useState(false);
+  const { setting, resolved, setTheme } = useTheme();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const themeItemRef = useRef<HTMLButtonElement | null>(null);
   const menuId = useId();
+  const settingsHint = useSettingsShortcutHint();
 
-  const getItems = useCallback(
-    () =>
-      Array.from(
-        menuRef.current?.querySelectorAll<HTMLElement>(
-          '[role="menuitem"], [role="menuitemradio"]',
-        ) ?? [],
-      ),
-    [],
-  );
-
-  const close = useCallback((returnFocus: boolean) => {
+  const closeAll = useCallback((returnFocus: boolean) => {
+    setThemeOpen(false);
     setOpen(false);
     if (returnFocus) triggerRef.current?.focus();
   }, []);
 
-  // Move focus into the menu when it opens.
-  useEffect(() => {
-    if (open) getItems()[0]?.focus();
-  }, [open, getItems]);
-
-  // Click outside closes.
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    return () => document.removeEventListener('pointerdown', onPointerDown);
-  }, [open]);
-
-  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const items = getItems();
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    let next: number | null = null;
-    switch (e.key) {
-      case 'ArrowDown':
-        next = index < 0 ? 0 : (index + 1) % items.length;
-        break;
-      case 'ArrowUp':
-        next = index <= 0 ? items.length - 1 : index - 1;
-        break;
-      case 'Home':
-        next = 0;
-        break;
-      case 'End':
-        next = items.length - 1;
-        break;
-      case 'Escape':
-        e.preventDefault();
-        e.stopPropagation();
-        close(true);
-        return;
-      case 'Tab':
-        close(false);
-        return;
-      default:
-        return;
-    }
-    e.preventDefault();
-    items[next]?.focus();
-  };
-
   const runAndClose = (action: () => void) => () => {
-    close(false);
+    closeAll(false);
     action();
   };
 
+  const ThemeIcon = resolved === 'dark' ? Moon : Sun;
+  const currentLabel = THEME_OPTIONS.find((o) => o.value === setting)?.label ?? 'System';
+
   return (
-    <div ref={rootRef} className="relative min-w-0">
+    <>
       <button
         ref={triggerRef}
         type="button"
@@ -110,77 +77,122 @@ export function WorkspaceSwitcher({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={`${WORKSPACE_NAME} workspace menu`}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => (open ? closeAll(false) : setOpen(true))}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' && !open) {
             e.preventDefault();
             setOpen(true);
           }
         }}
-        className="btn-press flex h-8 max-w-full min-w-0 items-center gap-2 rounded-[4px] px-1.5 text-left text-[13.5px] font-medium text-fg hover:bg-hover aria-expanded:bg-hover"
+        className="flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left text-[14px] font-semibold text-fg outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
       >
         <TaktisLogo variant="mark" height={20} />
         <span className="truncate">{WORKSPACE_NAME}</span>
         <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-fg-tertiary" aria-hidden="true" />
       </button>
 
-      {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 w-[264px] max-w-[calc(100vw-1.5rem)] rounded-lg border border-line bg-surface p-1 text-fg shadow-lg">
-          <div className="flex items-center gap-2.5 px-2 py-2">
-            <TaktisLogo variant="mark" height={28} />
-            <div className="min-w-0">
-              <div className="truncate text-[13.5px] font-medium">{WORKSPACE_NAME}</div>
-              <div className="truncate text-[12px] text-fg-secondary">{userEmail}</div>
-            </div>
-          </div>
-          <div className="my-1 h-px bg-line" role="separator" />
-
-          <div
-            id={menuId}
-            ref={menuRef}
-            role="menu"
-            aria-label="Workspace"
-            onKeyDown={onMenuKeyDown}
-          >
-            <button type="button" role="menuitem" tabIndex={-1} className={ITEM_CLASS} onClick={runAndClose(onOpenSettings)}>
-              <Settings className="h-4 w-4 shrink-0 text-fg-secondary" aria-hidden="true" />
-              <span>Settings</span>
-            </button>
-
-            <div role="group" aria-label="Theme" className="py-1">
-              <div className="px-2 pb-0.5 pt-1 text-[11.5px] font-medium text-fg-secondary">Theme</div>
-              {THEME_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={setting === option.value}
-                  tabIndex={-1}
-                  className={ITEM_CLASS}
-                  onClick={() => setTheme(option.value)}
-                >
-                  <span className="w-4 shrink-0" aria-hidden="true">
-                    {setting === option.value && <Check className="h-4 w-4" />}
-                  </span>
-                  <span>{option.label}</span>
-                </button>
-              ))}
-            </div>
-
-            <button type="button" role="menuitem" tabIndex={-1} className={ITEM_CLASS} onClick={runAndClose(onImportFromNotion)}>
-              <Download className="h-4 w-4 shrink-0 text-fg-secondary" aria-hidden="true" />
-              <span>Import from Notion</span>
-            </button>
-
-            <div className="my-1 h-px bg-line" role="separator" />
-
-            <button type="button" role="menuitem" tabIndex={-1} className={ITEM_CLASS} onClick={runAndClose(onSignOut)}>
-              <LogOut className="h-4 w-4 shrink-0 text-fg-secondary" aria-hidden="true" />
-              <span>Log out</span>
-            </button>
+      <FloatingMenu
+        open={open}
+        onClose={closeAll}
+        anchorRef={menuAnchorRef ?? triggerRef}
+        width={300}
+        label="Workspace"
+        className="ml-0.5"
+      >
+        <div id={menuId} className="flex items-center gap-2.5 px-3.5 pb-2.5 pt-2">
+          <TaktisLogo variant="mark" height={30} />
+          <div className="min-w-0">
+            <div className="truncate font-semibold">{WORKSPACE_NAME}</div>
+            <div className="truncate text-[12px] text-fg-secondary">{userEmail}</div>
           </div>
         </div>
-      )}
-    </div>
+        <MenuSeparator />
+        <MenuItem
+          icon={<Settings className="h-4 w-4" />}
+          hint={settingsHint}
+          onSelect={runAndClose(onOpenSettings)}
+          onMouseEnter={() => setThemeOpen(false)}
+        >
+          Settings
+        </MenuItem>
+        <MenuItem
+          ref={themeItemRef}
+          icon={<ThemeIcon className="h-4 w-4" />}
+          active={themeOpen}
+          aria-haspopup="menu"
+          aria-expanded={themeOpen}
+          onSelect={() => {
+            setThemeByKeyboard(false);
+            setThemeOpen(true);
+          }}
+          onMouseEnter={() => {
+            setThemeByKeyboard(false);
+            setThemeOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              e.stopPropagation();
+              setThemeByKeyboard(true);
+              setThemeOpen(true);
+            }
+          }}
+          trailing={
+            <span className="flex shrink-0 items-center gap-0.5 text-[12px] text-fg-tertiary">
+              {currentLabel}
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+          }
+        >
+          Theme
+        </MenuItem>
+        <MenuItem
+          icon={<Download className="h-4 w-4" />}
+          onSelect={runAndClose(onImportFromNotion)}
+          onMouseEnter={() => setThemeOpen(false)}
+        >
+          Import from Notion
+        </MenuItem>
+        <MenuSeparator />
+        <MenuItem
+          icon={<LogOut className="h-4 w-4" />}
+          onSelect={runAndClose(onSignOut)}
+          onMouseEnter={() => setThemeOpen(false)}
+        >
+          Log out
+        </MenuItem>
+      </FloatingMenu>
+
+      <FloatingMenu
+        open={open && themeOpen}
+        onClose={(returnFocus) => {
+          setThemeOpen(false);
+          if (returnFocus) themeItemRef.current?.focus();
+        }}
+        anchorRef={themeItemRef}
+        placement="right-start"
+        width={170}
+        label="Theme"
+        autoFocus={themeByKeyboard}
+      >
+        {THEME_OPTIONS.map((option) => {
+          const Icon = THEME_ICON[option.value];
+          const selected = setting === option.value;
+          return (
+            <MenuItem
+              key={option.value}
+              role="menuitemradio"
+              checked={selected}
+              icon={<Icon className="h-4 w-4" />}
+              active={selected}
+              onSelect={() => setTheme(option.value)}
+              trailing={selected ? <Check className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" /> : undefined}
+            >
+              {option.label}
+            </MenuItem>
+          );
+        })}
+      </FloatingMenu>
+    </>
   );
 }

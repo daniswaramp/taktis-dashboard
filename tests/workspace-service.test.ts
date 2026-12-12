@@ -198,7 +198,7 @@ function createFakeDb(seed: Partial<FakeTables> = {}): { db: WorkspaceDb; tables
 }
 
 describe('workspace service: pages & bulk tree', () => {
-  it('createPagesBulk creates a 1-subpage-level tree and rejects deeper multi-layer nesting', async () => {
+  it('createPagesBulk creates nested trees of any depth', async () => {
     const { db, tables } = createFakeDb();
 
     const result = await createPagesBulk(
@@ -233,25 +233,19 @@ describe('workspace service: pages & bulk tree', () => {
     assert.equal(child.title, 'Meeting Notes');
     assert.equal(child.parent_id, root.id);
 
-    await assert.rejects(
-      () =>
-        createPagesBulk(
-          [
-            {
-              title: 'Root',
-              children: [
-                {
-                  title: 'Sub-page',
-                  children: [{ title: 'Too Deep Sub-sub-page' }],
-                },
-              ],
-            },
-          ],
-          'owner@example.com',
-          db
-        ),
-      (err: unknown) => err instanceof HttpError && err.code === 'MAX_DEPTH_EXCEEDED'
+    // Nesting is unlimited, so a sub-sub-page is created normally.
+    const deep = await createPagesBulk(
+      [
+        {
+          title: 'Root',
+          children: [{ title: 'Sub-page', children: [{ title: 'Sub-sub-page' }] }],
+        },
+      ],
+      'owner@example.com',
+      db
     );
+    assert.equal(deep.pages.length, 3);
+    assert.equal(deep.pages[2].parent_id, deep.pages[1].id);
 
     const rootBlocks = tables.blocks
       .filter((b) => b.page_id === root.id)
@@ -291,7 +285,7 @@ describe('workspace service: pages & bulk tree', () => {
     assert.equal(pages.length, 0);
   });
 
-  it('updatePage rejects self-parenting, cycles, and >1 sub-page nesting with HttpError 400', async () => {
+  it('updatePage rejects self-parenting and cycles with HttpError 400 and allows deeper nesting', async () => {
     const { db } = createFakeDb();
     const a = await createPage({ title: 'A', actor: 'owner@example.com' }, db);
     const b = await createPage({ title: 'B', parent_id: a.id, actor: 'owner@example.com' }, db);
@@ -307,15 +301,20 @@ describe('workspace service: pages & bulk tree', () => {
       (err: unknown) => err instanceof HttpError && err.code === 'CYCLIC_HIERARCHY'
     );
 
-    await assert.rejects(
-      () => createPage({ title: 'TooDeep', parent_id: b.id, actor: 'owner@example.com' }, db),
-      (err: unknown) => err instanceof HttpError && err.code === 'MAX_DEPTH_EXCEEDED'
+    // Nesting depth is unlimited: a sub-page can have sub-pages, and a page that already has
+    // children can be moved under another root.
+    const grandchild = await createPage(
+      { title: 'TooDeep', parent_id: b.id, actor: 'owner@example.com' },
+      db
     );
+    assert.equal(grandchild.parent_id, b.id);
+    const movedUnderC = await updatePage(a.id, { parent_id: c.id }, db);
+    assert.equal(movedUnderC.parent_id, c.id);
 
-    // Moving a root page that already has children under another root also exceeds depth 1
+    // ...but a page still cannot move under one of its own (now deeper) descendants.
     await assert.rejects(
-      () => updatePage(a.id, { parent_id: c.id }, db),
-      (err: unknown) => err instanceof HttpError && err.code === 'MAX_DEPTH_EXCEEDED'
+      () => updatePage(c.id, { parent_id: grandchild.id }, db),
+      (err: unknown) => err instanceof HttpError && err.status === 400 && err.code === 'CYCLIC_HIERARCHY'
     );
 
     // Non-existent parent throws 404

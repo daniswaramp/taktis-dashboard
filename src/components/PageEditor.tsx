@@ -273,9 +273,17 @@ export function PageEditor({
       setFullWidth(Boolean(page.is_database));
     }
 
+    // The top bar's page menu toggles full width and tells the open editor about it.
+    const onWidthEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ pageId?: string; fullWidth?: boolean }>).detail;
+      if (detail?.pageId === page.id && typeof detail.fullWidth === 'boolean') setFullWidth(detail.fullWidth);
+    };
+    window.addEventListener('taktis:page-width', onWidthEvent);
+
     const timers = blockTimersRef.current;
     const pendingBlocks = pendingBlockPatchesRef.current;
     return () => {
+      window.removeEventListener('taktis:page-width', onWidthEvent);
       mountedPageIdRef.current = null;
       for (const [blockId, timer] of timers.entries()) {
         clearTimeout(timer);
@@ -321,20 +329,6 @@ export function PageEditor({
   const fileMap = useMemo(() => {
     return new Map(files.map((f) => [f.id, f]));
   }, [files]);
-
-  const breadcrumbs = useMemo(() => {
-    const chain: Page[] = [];
-    const seen = new Set<string>([page.id]);
-    let currParentId = page.parent_id;
-    while (currParentId && !seen.has(currParentId)) {
-      seen.add(currParentId);
-      const parent = pageMap.get(currParentId);
-      if (!parent) break;
-      chain.unshift(parent);
-      currParentId = parent.parent_id;
-    }
-    return chain;
-  }, [page.id, page.parent_id, pageMap]);
 
   const numberedIndices = useMemo(() => {
     const map = new Map<string, number>();
@@ -861,10 +855,6 @@ export function PageEditor({
     }
 
     if (item.action === 'child_page') {
-      if (pageRef.current.parent_id !== null) {
-        setErrorBanner('Sub-pages cannot create sub-pages (max 1 sub-page level).');
-        return;
-      }
       if (isEmptyAfterStrip) {
         cancelPendingBlockSave(blockId);
       } else {
@@ -885,8 +875,8 @@ export function PageEditor({
         updateBlockContentDebounced(blockId, { ...targetBlock.content, text: stripped }, true);
       }
       try {
-        // Keep database at root when current page is already a sub-page to avoid multi-layer nesting.
-        const dbParentId = pageRef.current.parent_id ? null : targetPageId;
+        // Nesting is unlimited, so the database always lives inside the current page.
+        const dbParentId = targetPageId;
         const dbRes = await fetch('/api/v1/pages', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -1239,27 +1229,7 @@ export function PageEditor({
         </div>
       )}
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-fg-secondary">
-        <div className="flex min-w-0 flex-wrap items-center gap-1">
-          {breadcrumbs.map((ancestor) => (
-            <span key={ancestor.id} className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onSelectPage(ancestor.id)}
-                className="inline-flex items-center gap-1 truncate rounded px-1 py-0.5 hover:bg-hover hover:text-fg"
-              >
-                <PageIcon icon={ancestor.icon} isDatabase={ancestor.is_database} size="xs" />
-                <span className="truncate">{ancestor.title}</span>
-              </button>
-              <span className="text-fg-tertiary">/</span>
-            </span>
-          ))}
-          <span className="inline-flex items-center gap-1 truncate font-medium text-fg">
-            <PageIcon icon={page.icon} isDatabase={page.is_database} size="xs" />
-            <span className="truncate">{page.title || 'Untitled'}</span>
-          </span>
-        </div>
-
+      <div className="mb-4 flex flex-wrap items-center justify-end gap-2 text-xs text-fg-secondary">
         {!readOnly && (
         <div className="flex flex-wrap items-center gap-1.5">
           {saveStatus === 'saving' && (
@@ -1300,15 +1270,13 @@ export function PageEditor({
           >
             {page.is_template ? 'Template ✓' : 'Save as Template'}
           </button>
-          {page.parent_id === null && (
-            <button
-              type="button"
-              onClick={() => void onCreateSubPage(page.id)}
-              className="rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-hover"
-            >
-              + Sub-page
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void onCreateSubPage(page.id)}
+            className="rounded border border-line bg-surface px-2.5 py-1 text-xs font-medium text-fg hover:bg-hover"
+          >
+            + Sub-page
+          </button>
           <button
             type="button"
             title="Move to Trash"

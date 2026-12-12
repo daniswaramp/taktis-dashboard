@@ -9,7 +9,7 @@ import {
   readJsonObject,
 } from '@/lib/http';
 import type { DatabaseSchema } from '@/lib/types';
-import { deletePage, getPageWithBlocks, updatePage } from '@/lib/workspace';
+import { deletePage, getPageWithBlocks, setPageFavorite, updatePage } from '@/lib/workspace';
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -46,18 +46,38 @@ export async function PATCH(req: Request, context: RouteContext): Promise<Respon
       : undefined;
     const properties = isPlainObject(body.properties) ? body.properties : undefined;
 
-    const page = await updatePage(id, {
-      title,
-      icon,
-      parent_id: parentId,
-      is_template: isTemplate,
-      is_database: isDatabase,
-      database_schema: databaseSchema,
-      properties,
-      archived,
-      position,
-      actor: auth.actor,
-    });
+    const isFavorite = optionalBoolean(body, 'is_favorite');
+
+    const hasPageFields =
+      title !== undefined ||
+      icon !== undefined ||
+      parentId !== undefined ||
+      isTemplate !== undefined ||
+      isDatabase !== undefined ||
+      archived !== undefined ||
+      position !== undefined ||
+      databaseSchema !== undefined ||
+      properties !== undefined;
+
+    let page;
+    // A favorite-only request must not count as an edit, so skip updatePage (it stamps updated_by).
+    if (hasPageFields || isFavorite === undefined) {
+      page = await updatePage(id, {
+        title,
+        icon,
+        parent_id: parentId,
+        is_template: isTemplate,
+        is_database: isDatabase,
+        database_schema: databaseSchema,
+        properties,
+        archived,
+        position,
+        actor: auth.actor,
+      });
+    }
+    if (isFavorite !== undefined) {
+      page = await setPageFavorite(id, isFavorite, auth.actor);
+    }
 
     return Response.json({ page });
   } catch (err) {

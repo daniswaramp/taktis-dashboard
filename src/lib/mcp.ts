@@ -36,14 +36,17 @@ import {
   deletePage,
   getPageWithBlocks,
   listActivity,
+  listFavoritePages,
   listPages,
   listReminders,
   listTrash,
+  movePage,
   purgePage,
   queryDatabaseItems,
   reorderBlocks,
   restorePage,
   searchWorkspace,
+  setPageFavorite,
   updateBlock,
   updatePage,
   updatePageProperties,
@@ -138,6 +141,9 @@ export interface McpServices {
   createDatabaseItem?: typeof createDatabaseItem;
   updatePageProperties?: typeof updatePageProperties;
   listActivity?: typeof listActivity;
+  movePage?: typeof movePage;
+  setPageFavorite?: typeof setPageFavorite;
+  listFavoritePages?: typeof listFavoritePages;
 }
 
 type ResolvedMcpServices = Required<McpServices>;
@@ -178,7 +184,8 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'create_page',
-    description: 'Create a new page in the workspace.',
+    description:
+      'Create a new page in the workspace. Set parent_id to create it as a sub-page; pages can be nested to any depth.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -192,7 +199,8 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'create_pages_bulk',
-    description: 'Create a nested tree of pages, child pages, and blocks in one call.',
+    description:
+      'Create a nested tree of pages, child pages, and blocks in one call. Children can be nested to any depth.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -207,7 +215,8 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   },
   {
     name: 'update_page',
-    description: 'Update page metadata (title, icon, parent_id, template/archived status, position). Setting archived=true moves the page to Trash; archived=false restores it.',
+    description:
+      'Update page metadata (title, icon, parent_id, template/archived status, position). parent_id moves the page under any other page at any depth (null = top level); moving a page under itself or one of its own sub-pages fails with CYCLIC_HIERARCHY. Setting archived=true moves the page to Trash; archived=false restores it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -481,6 +490,41 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'move_page',
+    description:
+      'Move a page under another page (any depth) or to the top level (parent_id null). Without position the page is appended after the new parent\'s existing children. Moving a page under itself or one of its own sub-pages fails with CYCLIC_HIERARCHY.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string' },
+        parent_id: { type: ['string', 'null'], description: 'New parent page UUID, or null for the top level.' },
+        position: { type: 'number', description: 'Order among the new siblings (lower comes first).' },
+      },
+      required: ['page_id', 'parent_id'],
+    },
+  },
+  {
+    name: 'set_favorite',
+    description:
+      'Add a page to the workspace Favorites (favorite=true) shown at the top of the sidebar, or remove it (favorite=false). Idempotent.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string' },
+        favorite: { type: 'boolean' },
+      },
+      required: ['page_id', 'favorite'],
+    },
+  },
+  {
+    name: 'list_favorites',
+    description: 'List favorite pages (not in Trash), oldest favorite first.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
 ];
 
 const GEMINI_BLOCK_CONTENT_SCHEMA = {
@@ -677,6 +721,9 @@ function resolveServices(overrides?: McpServices): ResolvedMcpServices {
     createDatabaseItem: overrides?.createDatabaseItem ?? createDatabaseItem,
     updatePageProperties: overrides?.updatePageProperties ?? updatePageProperties,
     listActivity: overrides?.listActivity ?? listActivity,
+    movePage: overrides?.movePage ?? movePage,
+    setPageFavorite: overrides?.setPageFavorite ?? setPageFavorite,
+    listFavoritePages: overrides?.listFavoritePages ?? listFavoritePages,
   };
 }
 
@@ -785,6 +832,36 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
       position,
     });
     return { page };
+  },
+
+  move_page: async (args, auth, services) => {
+    const pageId = requiredNonEmptyString(args, 'page_id');
+    if (args.parent_id === undefined) {
+      throw new HttpError(400, 'Field "parent_id" is required (use null for the top level)', 'VALIDATION_ERROR');
+    }
+    const parentId = normalizeNullableId(optionalNullableString(args, 'parent_id')) ?? null;
+    const position = optionalNumber(args, 'position');
+    const page = await services.movePage(pageId, {
+      parent_id: parentId,
+      position,
+      actor: auth.actor,
+    });
+    return { page };
+  },
+
+  set_favorite: async (args, auth, services) => {
+    const pageId = requiredNonEmptyString(args, 'page_id');
+    const favorite = optionalBoolean(args, 'favorite');
+    if (favorite === undefined) {
+      throw new HttpError(400, 'Field "favorite" is required and must be a boolean', 'VALIDATION_ERROR');
+    }
+    const page = await services.setPageFavorite(pageId, favorite, auth.actor);
+    return { page };
+  },
+
+  list_favorites: async (_args, _auth, services) => {
+    const pages = await services.listFavoritePages();
+    return { pages };
   },
 
   delete_page: async (args, auth, services) => {

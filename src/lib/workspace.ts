@@ -322,14 +322,8 @@ export async function createPage(
   const parentId = input.parent_id ?? null;
 
   if (parentId !== null) {
-    const parent = await requireLivePage(client, parentId, 'write', 'Parent page not found');
-    if (parent.parent_id !== null && !parent.is_database) {
-      throw new HttpError(
-        400,
-        'Pages support at most one sub-page level (page -> sub-page).',
-        'MAX_DEPTH_EXCEEDED'
-      );
-    }
+    // Nesting is unlimited: any live page (at any depth) can be a parent.
+    await requireLivePage(client, parentId, 'write', 'Parent page not found');
   }
 
   const position =
@@ -516,16 +510,15 @@ export async function updatePage(
 
   if (patch.parent_id !== undefined && patch.parent_id !== null) {
     if (patch.parent_id === pageId) {
-      throw new HttpError(400, 'Page cannot be its own parent', 'CYCLIC_HIERARCHY');
+      throw new HttpError(400, 'A page cannot be moved under itself', 'CYCLIC_HIERARCHY');
     }
 
-    const { data, error } = await client.from('pages').select('id, parent_id, is_database, archived');
+    const { data, error } = await client.from('pages').select('id, parent_id, archived');
     assertNoDbError(error, 'Failed to check page hierarchy');
 
     const rows = (data ?? []) as Array<{
       id: string;
       parent_id: string | null;
-      is_database?: boolean;
       archived?: boolean;
     }>;
     const parentMap = new Map<string, string | null>();
@@ -547,36 +540,23 @@ export async function updatePage(
       );
     }
 
+    // Cycle prevention: walking up from the new parent must never reach the page being moved,
+    // otherwise the target is one of the page's own descendants.
     const visited = new Set<string>();
     let currentId: string | null = patch.parent_id;
     while (currentId !== null) {
       if (currentId === pageId) {
-        throw new HttpError(400, 'Cyclic parent_id', 'CYCLIC_HIERARCHY');
+        throw new HttpError(
+          400,
+          'A page cannot be moved under one of its own sub-pages',
+          'CYCLIC_HIERARCHY'
+        );
       }
       if (visited.has(currentId)) {
         break;
       }
       visited.add(currentId);
       currentId = parentMap.get(currentId) ?? null;
-    }
-
-    if (targetParent.parent_id !== null && !targetParent.is_database) {
-      throw new HttpError(
-        400,
-        'Pages support at most one sub-page level (page -> sub-page).',
-        'MAX_DEPTH_EXCEEDED'
-      );
-    }
-
-    if (!existing.is_database && !targetParent.is_database) {
-      const hasChildren = rows.some((r) => r.parent_id === pageId && !r.archived);
-      if (hasChildren) {
-        throw new HttpError(
-          400,
-          'Cannot nest a page that already has sub-pages (max 1 sub-page level).',
-          'MAX_DEPTH_EXCEEDED'
-        );
-      }
     }
   }
 
@@ -632,6 +612,101 @@ export async function updatePage(
   }
 
   return result;
+}
+
+/**
+ * Moves a page under another page (any depth) or back to the top level.
+ *
+ * Cycles are rejected with a 400 `CYCLIC_HIERARCHY` (a page cannot be moved under itself or one
+ * of its own descendants). When `position` is omitted the page is appended after the new
+ * parent's existing children so it never lands in the middle of the list unexpectedly.
+ */
+export async function movePage(
+  pageId: string,
+  input: { parent_id: string | null; position?: number; actor?: string },
+  db?: WorkspaceClient
+): Promise<Page> {
+  const client = resolveDb(db);
+  const existing = await requireLivePage(client, pageId, 'write');
+  const parentId = input.parent_id ?? null;
+
+  let position = input.position;
+  if (position === undefined && (existing.parent_id ?? null) !== parentId) {
+    position = await getNextPagePosition(client, parentId);
+  }
+
+  const moved = await updatePage(
+    pageId,
+    { parent_id: parentId, position, actor: input.actor },
+    client
+  );
+
+  if ((existing.parent_id ?? null) !== parentId) {
+    await logActivity(
+      {
+        entity_type: 'page',
+        entity_id: pageId,
+        actor: input.actor ?? 'system',
+        action: 'move_page',
+        diff: { title: existing.title, from_parent_id: existing.parent_id ?? null, to_parent_id: parentId },
+      },
+      client
+    );
+  }
+  return moved;
+}
+
+/**
+ * Stars or un-stars a page. Favorites are shared by everyone in the workspace (there is one
+ * workspace and API/MCP callers are not tied to a person), stored as `pages.favorited_at`.
+ * Idempotent: favoriting an already-favorite page keeps its original `favorited_at`, so the
+ * Favorites section order stays stable. Does not count as an edit (`updated_at` is untouched).
+ */
+export async function setPageFavorite(
+  pageId: string,
+  favorite: boolean,
+  actor?: string,
+  db?: WorkspaceClient,
+  now: Date = new Date()
+): Promise<Page> {
+  const client = resolveDb(db);
+  const page = await requireLivePage(client, pageId, 'write');
+  const already = Boolean(page.favorited_at);
+  if (already === favorite) return page;
+
+  const { data, error } = await client
+    .from('pages')
+    .update(
+      favorite
+        ? { favorited_at: now.toISOString(), favorited_by: actor ?? null }
+        : { favorited_at: null, favorited_by: null }
+    )
+    .eq('id', pageId)
+    .select('*')
+    .single();
+  assertNoDbError(error, 'Failed to update favorite');
+
+  await logActivity(
+    {
+      entity_type: 'page',
+      entity_id: pageId,
+      actor: actor ?? 'system',
+      action: favorite ? 'favorite_page' : 'unfavorite_page',
+      diff: { title: page.title },
+    },
+    client
+  );
+  return data as Page;
+}
+
+/** Favorite pages (not in Trash), oldest favorite first. */
+export async function listFavoritePages(db?: WorkspaceClient): Promise<Page[]> {
+  const client = resolveDb(db);
+  const { data, error } = await client.from('pages').select('*').eq('archived', false);
+  assertNoDbError(error, 'Failed to list favorites');
+  return ((data ?? []) as Page[])
+    .filter((p) => Boolean(p.favorited_at))
+    .sort((a, b) => Date.parse(a.favorited_at as string) - Date.parse(b.favorited_at as string));
 }
 
 export interface TrashResult {

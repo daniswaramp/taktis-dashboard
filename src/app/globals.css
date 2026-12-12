@@ -47,6 +47,8 @@
 
   --shadow-card: 0 1px 2px rgba(15, 15, 15, 0.08), 0 0 0 1px rgba(15, 15, 15, 0.06);
   --shadow-card-hover: 0 6px 14px rgba(15, 15, 15, 0.1), 0 0 0 1px rgba(15, 15, 15, 0.08);
+  /* Menus, popovers and dialogs. */
+  --shadow-pop: 0 0 0 1px rgba(15, 15, 15, 0.05), 0 3px 6px rgba(15, 15, 15, 0.1), 0 9px 24px rgba(15, 15, 15, 0.2);
 
   /* Annotation palette: text + background per color (light). */
   --color-text-default: var(--text);
@@ -109,6 +111,7 @@ html.dark {
 
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.07);
   --shadow-card-hover: 0 6px 16px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.12);
+  --shadow-pop: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 3px 6px rgba(0, 0, 0, 0.3), 0 9px 24px rgba(0, 0, 0, 0.5);
 
   --color-text-gray: #a3a19d;
   --color-bg-gray: #2f2f2e;
@@ -200,6 +203,8 @@ html.dark {
   --color-ann-pink-bg: var(--color-bg-pink);
   --color-ann-red: var(--color-text-red);
   --color-ann-red-bg: var(--color-bg-red);
+
+  --shadow-popover: var(--shadow-pop);
 
   --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   --font-serif: ui-serif, Georgia, serif;

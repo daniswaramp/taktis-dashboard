@@ -131,6 +131,9 @@ export interface Page {
   deleted_at?: string | null;
   deleted_by?: string | null;
   position: number;
+  /** Set while the page is a workspace favorite (shown in the sidebar Favorites section). */
+  favorited_at?: string | null;
+  favorited_by?: string | null;
   created_by: string | null;
   updated_by?: string | null;
   created_at: string;

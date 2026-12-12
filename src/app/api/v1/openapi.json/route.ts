@@ -46,6 +46,12 @@ const OPENAPI_SPEC = {
           deleted_at: { type: ['string', 'null'], format: 'date-time', description: 'When the page was moved to Trash.' },
           deleted_by: { type: ['string', 'null'] },
           position: { type: 'number' },
+          favorited_at: {
+            type: ['string', 'null'],
+            format: 'date-time',
+            description: 'Non-null while the page is a workspace favorite (shown in the sidebar Favorites section).',
+          },
+          favorited_by: { type: ['string', 'null'] },
           created_by: { type: ['string', 'null'] },
           created_at: { type: 'string', format: 'date-time' },
           updated_at: { type: 'string', format: 'date-time' },
@@ -281,7 +287,9 @@ const OPENAPI_SPEC = {
         },
       },
       patch: {
-        summary: 'Update page metadata',
+        summary: 'Update page metadata, move a page, or star/un-star it',
+        description:
+          'Page nesting is unlimited: set parent_id to move a page under any other page (or null for the top level). Moving a page under itself or one of its own descendants returns 400 (code CYCLIC_HIERARCHY). Set is_favorite to add or remove the page from the workspace favorites; a request that only sets is_favorite does not change updated_at.',
         requestBody: {
           required: true,
           content: {
@@ -295,6 +303,7 @@ const OPENAPI_SPEC = {
                   is_template: { type: 'boolean' },
                   archived: { type: 'boolean' },
                   position: { type: 'number' },
+                  is_favorite: { type: 'boolean', description: 'true stars the page, false removes the star.' },
                 },
               },
             },
@@ -925,6 +934,25 @@ const OPENAPI_SPEC = {
     '/api/v1/pages/{id}/properties': {
       parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
       patch: { summary: 'Patch typed properties on a database item page', responses: { '200': { description: 'Updated page' } } },
+    },
+    '/api/v1/favorites': {
+      get: {
+        summary: 'List favorite pages (starred in the sidebar), oldest favorite first',
+        description: 'Pages in Trash are not listed. Star or un-star a page with PATCH /api/v1/pages/{id} and is_favorite.',
+        responses: {
+          '200': {
+            description: 'Favorite pages',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: { pages: { type: 'array', items: { $ref: '#/components/schemas/Page' } } },
+                },
+              },
+            },
+          },
+        },
+      },
     },
     '/api/v1/activity': {
       get: { summary: 'List recent human and AI agent activity log entries', responses: { '200': { description: 'Activity entries' } } },

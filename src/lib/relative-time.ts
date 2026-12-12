@@ -21,3 +21,24 @@ export function formatRelativeTime(iso: string, now: Date = new Date()): string 
   }
   return 'just now';
 }
+
+/** Compact form for the top bar: "just now", "5m ago", "3h ago", "4d ago", "2w ago", "3mo ago", "1y ago". */
+export function formatRelativeTimeShort(iso: string, now: Date = new Date()): string {
+  const then = Date.parse(iso);
+  if (Number.isNaN(then)) return '';
+  const diff = now.getTime() - then;
+  const minute = 60 * 1000;
+  if (diff < minute) return 'just now';
+  const steps: Array<[string, number]> = [
+    ['y', 365 * 24 * 60 * minute],
+    ['mo', 30 * 24 * 60 * minute],
+    ['w', 7 * 24 * 60 * minute],
+    ['d', 24 * 60 * minute],
+    ['h', 60 * minute],
+    ['m', minute],
+  ];
+  for (const [suffix, ms] of steps) {
+    if (diff >= ms) return `${Math.floor(diff / ms)}${suffix} ago`;
+  }
+  return 'just now';
+}
