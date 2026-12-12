@@ -17,7 +17,7 @@ import {
 import { formatEditedStamp } from '@/lib/activity';
 import { getAncestors } from '@/lib/page-tree';
 import { formatRelativeTimeShort } from '@/lib/relative-time';
-import type { Page } from '@/lib/types';
+import type { Page, PageFont, PageSettings } from '@/lib/types';
 import { PageIcon } from '../PageIconPicker';
 import { FloatingMenu, MenuItem, MenuSeparator } from '../ui/FloatingMenu';
 import { type ActivityLoader, PageActivityPanel } from './PageActivityPanel';
@@ -51,6 +51,7 @@ export interface TopBarProps {
   onAddSubpage: (pageId: string) => void;
   onImportFromNotion: () => void;
   onTrashPage: (pageId: string) => void;
+  onUpdatePageSettings?: (pageId: string, settings: PageSettings) => void;
   activityLoader?: ActivityLoader;
 }
 
@@ -358,13 +359,76 @@ export function TopBar(props: TopBarProps) {
               {!trashed && (
                 <>
                   <MenuSeparator />
+                  <div className="grid grid-cols-3 gap-1 px-2.5 py-1.5" role="group" aria-label="Font style">
+                    {(
+                      [
+                        { id: 'default', label: 'Default', fontClass: 'font-sans' },
+                        { id: 'serif', label: 'Serif', fontClass: 'font-serif' },
+                        { id: 'mono', label: 'Mono', fontClass: 'font-mono' },
+                      ] as const
+                    ).map((opt) => {
+                      const activeFont: PageFont = page.page_settings?.font ?? 'default';
+                      const selected = activeFont === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            props.onUpdatePageSettings?.(page.id, {
+                              ...(page.page_settings ?? {}),
+                              font: opt.id,
+                            })
+                          }
+                          className={`flex flex-col items-center rounded-md px-2 py-1.5 text-center transition-colors ${
+                            selected ? 'bg-active text-accent' : 'text-fg-secondary hover:bg-hover hover:text-fg'
+                          }`}
+                        >
+                          <span className={`text-[17px] font-semibold leading-tight ${opt.fontClass}`}>Ag</span>
+                          <span className="mt-0.5 text-[11px]">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <MenuSeparator />
                   <MenuItem
                     role="menuitemcheckbox"
-                    checked={fullWidth}
-                    onSelect={toggleFullWidth}
-                    trailing={<Switch on={fullWidth} />}
+                    checked={Boolean(page.page_settings?.small_text)}
+                    onSelect={() =>
+                      props.onUpdatePageSettings?.(page.id, {
+                        ...(page.page_settings ?? {}),
+                        small_text: !page.page_settings?.small_text,
+                      })
+                    }
+                    trailing={<Switch on={Boolean(page.page_settings?.small_text)} />}
+                  >
+                    Small text
+                  </MenuItem>
+                  <MenuItem
+                    role="menuitemcheckbox"
+                    checked={Boolean(page.page_settings?.full_width ?? fullWidth)}
+                    onSelect={() => {
+                      toggleFullWidth();
+                      props.onUpdatePageSettings?.(page.id, {
+                        ...(page.page_settings ?? {}),
+                        full_width: !(page.page_settings?.full_width ?? fullWidth),
+                      });
+                    }}
+                    trailing={<Switch on={Boolean(page.page_settings?.full_width ?? fullWidth)} />}
                   >
                     Full width
+                  </MenuItem>
+                  <MenuItem
+                    role="menuitemcheckbox"
+                    checked={Boolean(page.page_settings?.locked)}
+                    onSelect={() =>
+                      props.onUpdatePageSettings?.(page.id, {
+                        ...(page.page_settings ?? {}),
+                        locked: !page.page_settings?.locked,
+                      })
+                    }
+                    trailing={<Switch on={Boolean(page.page_settings?.locked)} />}
+                  >
+                    Lock page
                   </MenuItem>
                   <MenuSeparator />
                   <MenuItem

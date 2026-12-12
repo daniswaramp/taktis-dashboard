@@ -30,6 +30,9 @@ alter table public.pages add column if not exists deleted_by text;
 -- everyone in the workspace (single workspace; API keys and OAuth clients are not tied to one person).
 alter table public.pages add column if not exists favorited_at timestamptz;
 alter table public.pages add column if not exists favorited_by text;
+alter table public.pages add column if not exists cover_url text default null;
+alter table public.pages add column if not exists cover_position integer not null default 50;
+alter table public.pages add column if not exists page_settings jsonb not null default '{}'::jsonb;
 create index if not exists pages_favorited_at_idx on public.pages (favorited_at) where favorited_at is not null;
 
 create table if not exists public.blocks (

@@ -818,6 +818,12 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     const pageId = requiredNonEmptyString(args, 'page_id');
     const title = optionalString(args, 'title');
     const icon = optionalNullableString(args, 'icon');
+    const coverUrl = optionalNullableString(args, 'cover_url');
+    const coverPosition = optionalNumber(args, 'cover_position');
+    const pageSettings =
+      args.page_settings && typeof args.page_settings === 'object' && !Array.isArray(args.page_settings)
+        ? (args.page_settings as Record<string, unknown>)
+        : undefined;
     const parentId = normalizeNullableId(optionalNullableString(args, 'parent_id'));
     const isTemplate = optionalBoolean(args, 'is_template');
     const archived = optionalBoolean(args, 'archived');
@@ -826,6 +832,9 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
     const page = await services.updatePage(pageId, {
       title,
       icon,
+      cover_url: coverUrl,
+      cover_position: coverPosition,
+      page_settings: pageSettings as import('./types').PageSettings | undefined,
       parent_id: parentId,
       is_template: isTemplate,
       archived,

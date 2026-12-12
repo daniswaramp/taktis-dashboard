@@ -33,7 +33,11 @@ const MOCK_PAGES: Page[] = [
   mk('p-q1', 'Kampanye Q1', '📣', 'p-klien', 0),
   mk('p-brief', 'Brief Kreatif', '✏️', 'p-q1', 0),
   mk('p-laporan', 'Laporan Mingguan', '📊', 'p-q1', 1),
-  mk('p-roadmap', 'Roadmap Produk 2027', '🗺️', null, 1, { favorited_at: minutesAgo(900), favorited_by: EMAIL }),
+  mk('p-roadmap', 'Roadmap Produk 2027', '🗺️', null, 1, {
+    favorited_at: minutesAgo(900),
+    favorited_by: EMAIL,
+    cover_url: 'preset:taktis-navy',
+  }),
   mk('p-wiki', 'Wiki Operasional', '📚', null, 2),
   mk('p-tugas', 'Tugas', '✅', null, 3),
   mk('p-rapat', 'Catatan Rapat', '📝', null, 4, { favorited_at: minutesAgo(800), favorited_by: EMAIL }),
@@ -186,6 +190,7 @@ export function ShellHarness() {
           onAddSubpage={addPage}
           onImportFromNotion={noop}
           onTrashPage={noop}
+          onUpdatePageSettings={(id, settings) => patch(id, { page_settings: settings })}
           activityLoader={async () => MOCK_ACTIVITY}
         />
         <main className="min-h-0 flex-1 overflow-y-auto">

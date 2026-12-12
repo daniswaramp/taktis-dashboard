@@ -8,7 +8,7 @@ import {
   optionalString,
   readJsonObject,
 } from '@/lib/http';
-import type { DatabaseSchema } from '@/lib/types';
+import type { DatabaseSchema, PageSettings } from '@/lib/types';
 import { deletePage, getPageWithBlocks, setPageFavorite, updatePage } from '@/lib/workspace';
 
 interface RouteContext {
@@ -36,6 +36,11 @@ export async function PATCH(req: Request, context: RouteContext): Promise<Respon
 
     const title = optionalString(body, 'title');
     const icon = optionalNullableString(body, 'icon');
+    const coverUrl = optionalNullableString(body, 'cover_url');
+    const coverPosition = optionalNumber(body, 'cover_position');
+    const pageSettings = isPlainObject(body.page_settings)
+      ? (body.page_settings as unknown as PageSettings)
+      : undefined;
     const parentId = normalizeNullableId(optionalNullableString(body, 'parent_id'));
     const isTemplate = optionalBoolean(body, 'is_template');
     const isDatabase = optionalBoolean(body, 'is_database');
@@ -51,6 +56,9 @@ export async function PATCH(req: Request, context: RouteContext): Promise<Respon
     const hasPageFields =
       title !== undefined ||
       icon !== undefined ||
+      coverUrl !== undefined ||
+      coverPosition !== undefined ||
+      pageSettings !== undefined ||
       parentId !== undefined ||
       isTemplate !== undefined ||
       isDatabase !== undefined ||
@@ -65,6 +73,9 @@ export async function PATCH(req: Request, context: RouteContext): Promise<Respon
       page = await updatePage(id, {
         title,
         icon,
+        cover_url: coverUrl,
+        cover_position: coverPosition,
+        page_settings: pageSettings,
         parent_id: parentId,
         is_template: isTemplate,
         is_database: isDatabase,

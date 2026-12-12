@@ -116,11 +116,23 @@ export interface ActivityLogEntry {
   created_at: string;
 }
 
+export type PageFont = 'default' | 'serif' | 'mono';
+
+export interface PageSettings {
+  font?: PageFont;
+  small_text?: boolean;
+  full_width?: boolean;
+  locked?: boolean;
+}
+
 export interface Page {
   id: string;
   parent_id: string | null;
   title: string;
   icon: string | null;
+  cover_url?: string | null;
+  cover_position?: number | null;
+  page_settings?: PageSettings;
   is_template: boolean;
   is_database?: boolean;
   database_schema?: DatabaseSchema;

@@ -1,21 +1,32 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { hasMarkdownSyntax, renderInlineMarkdown } from '@/lib/markdown';
 import { parseNotionMarkdownToBlocks, stripNotionId } from '@/lib/notion-import';
+import { DEFAULT_COVER_URL } from '@/lib/page-covers';
 import {
   type Block,
   type BlockType,
   type FileRecord,
   type KanbanContent,
   type Page,
+  type PageSettings,
   type ReminderContent,
 } from '@/lib/types';
 import { DatabaseView } from './DatabaseView';
+import { PageCover } from './editor/PageCover';
 import { FileBlock, uploadFileViaSignedUrl } from './FileBlock';
 import { createDefaultKanbanContent, KanbanBlock } from './KanbanBlock';
 import { PageIcon, PageIconPicker } from './PageIconPicker';
 import { filterSlashCommands, SlashMenu, type SlashCommandItem } from './SlashMenu';
+
+const PageBlockEditor = dynamic(
+  () => import('./editor/PageBlockEditor').then((m) => m.PageBlockEditor),
+  { ssr: false }
+);
+
+const USE_TIPTAP_EDITOR = process.env.NEXT_PUBLIC_EDITOR_V1 !== '1';
 
 const TEXT_SPLIT_TYPES: ReadonlySet<BlockType> = new Set([
   'paragraph',
@@ -249,9 +260,14 @@ export function PageEditor({
   const blockKeyMapRef = useRef<Map<string, string>>(new Map());
   const deletedTempIdsRef = useRef<Set<string>>(new Set());
   const metaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingMetaPatchRef = useRef<{ pageId: string; title: string; icon: string | null } | null>(
-    null
-  );
+  const pendingMetaPatchRef = useRef<{
+    pageId: string;
+    title: string;
+    icon: string | null;
+    cover_url?: string | null;
+    cover_position?: number;
+    page_settings?: PageSettings;
+  } | null>(null);
   const blockInputRefs = useRef<Map<string, HTMLElement>>(new Map());
   const slashFileInputRef = useRef<HTMLInputElement | null>(null);
   const multiFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -353,7 +369,13 @@ export function PageEditor({
     });
   };
 
-  const schedulePageMetaSave = (patch: { title?: string; icon?: string | null }) => {
+  const schedulePageMetaSave = (patch: {
+    title?: string;
+    icon?: string | null;
+    cover_url?: string | null;
+    cover_position?: number;
+    page_settings?: PageSettings;
+  }) => {
     const updatedLocal: Page = { ...pageRef.current, ...patch };
     onPageMetaUpdated(updatedLocal);
     onDirtyPageMetaChange(true);
@@ -369,6 +391,9 @@ export function PageEditor({
       pageId: targetPageId,
       title: updatedLocal.title,
       icon: updatedLocal.icon,
+      cover_url: updatedLocal.cover_url,
+      cover_position: updatedLocal.cover_position ?? undefined,
+      page_settings: updatedLocal.page_settings,
     };
     metaTimerRef.current = setTimeout(async () => {
       metaTimerRef.current = null;
@@ -380,6 +405,9 @@ export function PageEditor({
           body: JSON.stringify({
             title: updatedLocal.title,
             icon: updatedLocal.icon,
+            ...(patch.cover_url !== undefined ? { cover_url: updatedLocal.cover_url } : {}),
+            ...(patch.cover_position !== undefined ? { cover_position: updatedLocal.cover_position } : {}),
+            ...(patch.page_settings !== undefined ? { page_settings: updatedLocal.page_settings } : {}),
           }),
         });
         if (!res.ok) {
@@ -1156,10 +1184,21 @@ export function PageEditor({
     Array.from(e.dataTransfer?.types ?? []).includes('Files') ||
     (e.dataTransfer?.files?.length ?? 0) > 0;
 
+  const pageSettings = page.page_settings ?? {};
+  const isFullWidth = Boolean(pageSettings.full_width ?? fullWidth);
+  const effectiveReadOnly = readOnly || Boolean(pageSettings.locked);
+  const fontClass =
+    pageSettings.font === 'serif'
+      ? 'font-serif'
+      : pageSettings.font === 'mono'
+        ? 'font-mono'
+        : 'font-sans';
+  const smallTextClass = pageSettings.small_text ? 'text-[14px]' : '';
+
   return (
     <div
       onDragOverCapture={(e) => {
-        if (readOnly) {
+        if (effectiveReadOnly) {
           if (hasDraggedFiles(e)) e.preventDefault();
           return;
         }
@@ -1175,7 +1214,7 @@ export function PageEditor({
         }
       }}
       onDropCapture={(e) => {
-        if (readOnly) {
+        if (effectiveReadOnly) {
           if (hasDraggedFiles(e)) e.preventDefault();
           return;
         }
@@ -1186,12 +1225,22 @@ export function PageEditor({
           void handlePageLevelFileDrop(e.dataTransfer.files);
         }
       }}
-      className="relative min-h-full w-full"
+      className={`relative min-h-full w-full ${fontClass} ${smallTextClass}`}
     >
+      {page.cover_url && (
+        <PageCover
+          pageId={page.id}
+          coverUrl={page.cover_url}
+          coverPosition={page.cover_position ?? 50}
+          readOnly={effectiveReadOnly}
+          onChangeCover={(nextCover) => schedulePageMetaSave({ cover_url: nextCover })}
+          onChangePosition={(nextPos) => schedulePageMetaSave({ cover_position: nextPos })}
+        />
+      )}
       <div
-        {...(readOnly ? { inert: true, 'aria-readonly': true } : {})}
+        {...(effectiveReadOnly ? { inert: true, 'aria-readonly': true } : {})}
         className={`relative mx-auto flex min-h-full w-full flex-col py-8 transition-[max-width,padding] duration-150 ${
-          fullWidth ? 'max-w-none px-4 sm:px-8' : 'max-w-4xl px-6 sm:px-12'
+          isFullWidth ? 'max-w-none px-4 sm:px-10' : 'max-w-4xl px-6 sm:px-12'
         }`}
       >
         <input
@@ -1289,22 +1338,62 @@ export function PageEditor({
         )}
       </div>
 
-      <div className="mb-6 flex items-center gap-3 border-b border-line pb-4">
-        <PageIconPicker
-          icon={page.icon}
-          isDatabase={page.is_database}
-          onChange={(nextIcon) => schedulePageMetaSave({ icon: nextIcon })}
-          size="lg"
-          title="Select page icon or favicon"
-        />
-        <input
-          type="text"
-          value={page.title}
-          onChange={(e) => schedulePageMetaSave({ title: e.target.value })}
-          placeholder="Untitled"
-          aria-label="Page title"
-          className="min-w-0 flex-1 bg-transparent text-3xl font-bold tracking-tight text-fg outline-none placeholder:text-fg-tertiary"
-        />
+      <div className={`group/header mb-6 border-b border-line pb-4 ${page.cover_url ? '-mt-16' : ''}`}>
+        {page.cover_url ? (
+          <div className="mb-3">
+            <PageIconPicker
+              icon={page.icon}
+              isDatabase={page.is_database}
+              onChange={(nextIcon) => schedulePageMetaSave({ icon: nextIcon })}
+              size="lg"
+              title="Select page icon or favicon"
+            />
+          </div>
+        ) : null}
+
+        {!effectiveReadOnly && (!page.icon || !page.cover_url) && (
+          <div className="mb-1.5 flex items-center gap-2 text-xs text-fg-tertiary opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100">
+            {!page.icon && (
+              <button
+                type="button"
+                onClick={() => schedulePageMetaSave({ icon: '📄' })}
+                className="rounded px-1.5 py-0.5 hover:bg-hover hover:text-fg-secondary"
+              >
+                Add icon
+              </button>
+            )}
+            {!page.cover_url && (
+              <button
+                type="button"
+                onClick={() => schedulePageMetaSave({ cover_url: DEFAULT_COVER_URL })}
+                className="rounded px-1.5 py-0.5 hover:bg-hover hover:text-fg-secondary"
+              >
+                Add cover
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="flex items-center gap-3">
+          {!page.cover_url && (
+            <PageIconPicker
+              icon={page.icon}
+              isDatabase={page.is_database}
+              onChange={(nextIcon) => schedulePageMetaSave({ icon: nextIcon })}
+              size="lg"
+              title="Select page icon or favicon"
+            />
+          )}
+          <input
+            type="text"
+            value={page.title}
+            disabled={effectiveReadOnly}
+            onChange={(e) => schedulePageMetaSave({ title: e.target.value })}
+            placeholder="Untitled"
+            aria-label="Page title"
+            className="min-w-0 flex-1 bg-transparent text-[40px] font-bold leading-tight tracking-tight text-fg outline-none placeholder:text-fg-tertiary"
+          />
+        </div>
       </div>
 
       {page.updated_by && (
@@ -1433,7 +1522,25 @@ export function PageEditor({
         </div>
       )}
 
-      <div className="space-y-1.5">
+      {USE_TIPTAP_EDITOR ? (
+        <PageBlockEditor
+          pageId={page.id}
+          readOnly={effectiveReadOnly}
+          blocks={blocks}
+          files={files}
+          allPages={allPages}
+          onBlocksUpdated={onBlocksUpdated}
+          onFilesUpdated={onFilesUpdated}
+          onSelectPage={onSelectPage}
+          onReloadPage={onReloadPage}
+          onPagesRefresh={onPagesRefresh}
+          onActiveBlockChange={onActiveBlockChange}
+          onSaveStateChange={(state, msg) => {
+            if (state === 'error' && msg) setErrorBanner(msg);
+          }}
+        />
+      ) : (
+        <div className="space-y-1.5">
         {blocks.length === 0 ? (
           <button
             type="button"
@@ -2085,6 +2192,7 @@ export function PageEditor({
           })
         )}
       </div>
+      )}
 
       {!page.is_database && (() => {
         const explicitChildIds = new Set(

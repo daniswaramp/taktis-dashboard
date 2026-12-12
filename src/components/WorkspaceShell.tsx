@@ -857,6 +857,15 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           onAddSubpage={(id) => void handleCreatePage({ parentId: id })}
           onImportFromNotion={() => setNotionImportOpen(true)}
           onTrashPage={(id) => void handleDeletePage(id)}
+          onUpdatePageSettings={(id, settings) => {
+            setPages((prev) => prev.map((p) => (p.id === id ? { ...p, page_settings: settings } : p)));
+            setActivePage((prev) => (prev && prev.id === id ? { ...prev, page_settings: settings } : prev));
+            void fetch(`/api/v1/pages/${id}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ page_settings: settings }),
+            });
+          }}
         />
 
         {shellError && (
