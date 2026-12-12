@@ -314,6 +314,7 @@ create table if not exists public.import_archives (
 
 alter table public.import_archives enable row level security;
 
+drop policy if exists "Allow authenticated read import_archives" on public.import_archives;
 create policy "Allow authenticated read import_archives"
   on public.import_archives
   for select
