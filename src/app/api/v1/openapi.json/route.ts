@@ -1043,6 +1043,11 @@ const OPENAPI_SPEC = {
     },
     '/api/v1/activity': {
       get: { summary: 'List recent human and AI agent activity log entries', responses: { '200': { description: 'Activity entries' } } },
+      delete: { summary: 'Delete multiple Inbox/activity entries by ID', responses: { '200': { description: 'Deleted count' } } },
+    },
+    '/api/v1/activity/{id}': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      delete: { summary: 'Delete one Inbox/activity entry', responses: { '200': { description: 'Deleted' } } },
     },
     '/api/v1/oauth/clients': {
       get: { summary: 'List OAuth 2.1 clients (human session only)', security: [{ sessionCookie: [] }], responses: { '200': { description: 'OAuth clients' } } },

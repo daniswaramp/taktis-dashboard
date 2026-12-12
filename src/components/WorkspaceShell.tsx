@@ -23,7 +23,12 @@ import { isIconImageUrl } from './PageIconPicker';
 import { TrashBanner } from './TrashBanner';
 import { CommentsDrawer } from './shell/CommentsDrawer';
 import { HomeView } from './shell/HomeView';
-import { InboxPanel, type ReminderItem } from './shell/InboxPanel';
+import {
+  getMentionTargetEmail,
+  InboxPanel,
+  isMentionActivity,
+  type ReminderItem,
+} from './shell/InboxPanel';
 import { SearchDialog } from './shell/SearchDialog';
 import { SettingsModal } from './shell/SettingsModal';
 import { ShortcutsModal } from './shell/ShortcutsModal';
@@ -200,6 +205,15 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     () => reminders.filter((r) => !r.content.completed).length,
     [reminders]
   );
+  const myMentionsCount = useMemo(() => {
+    const norm = userEmail.trim().toLowerCase();
+    return activityLog.filter(
+      (entry) =>
+        isMentionActivity(entry) &&
+        (!norm || getMentionTargetEmail(entry) === norm)
+    ).length;
+  }, [activityLog, userEmail]);
+  const inboxBadgeCount = incompleteReminderCount + myMentionsCount;
 
   const loadPages = useCallback(async (): Promise<Page[]> => {
     const res = await fetch('/api/v1/pages');
@@ -284,7 +298,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   }, []);
 
   const loadActivity = useCallback(async () => {
-    const res = await fetch('/api/v1/activity?limit=30');
+    const res = await fetch('/api/v1/activity?limit=50');
     if (!res.ok) return;
     const data = (await res.json()) as { entries?: ActivityLogEntry[] };
     setActivityLog(data.entries ?? []);
@@ -422,6 +436,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           loadAllFiles(),
           loadTasks(),
           loadMembers(),
+          loadActivity(),
         ]);
         if (!active) return;
 
@@ -550,6 +565,18 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'files' }, () => {
         scheduleFilesReload();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'activity_log' }, () => {
+        void loadActivity();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'page_comments' }, (payload) => {
+        const currentId = activePageIdRef.current;
+        const rowPageId =
+          (payload.new as { page_id?: string } | null)?.page_id ??
+          (payload.old as { page_id?: string } | null)?.page_id;
+        if (currentId && (!rowPageId || rowPageId === currentId)) {
+          void loadComments(currentId);
+        }
+      })
       .subscribe();
 
     return () => {
@@ -559,7 +586,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       if (remindersTimer) clearTimeout(remindersTimer);
       void supabase.removeChannel(channel);
     };
-  }, [loadPages, loadPageDetail, loadAllFiles, loadReminders, leavePage]);
+  }, [loadPages, loadPageDetail, loadAllFiles, loadReminders, loadActivity, loadComments, leavePage]);
 
   // Workspace-wide Supabase Realtime Presence (online/offline status + active page/view).
   useEffect(() => {
@@ -915,6 +942,64 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     }
   };
 
+  const handleDeleteReminder = async (item: ReminderItem) => {
+    setReminders((prev) => prev.filter((r) => r.block_id !== item.block_id));
+    setActiveBlocks((prev) => prev.filter((b) => b.id !== item.block_id));
+    try {
+      const res = await fetch(`/api/v1/blocks/${item.block_id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Failed to delete reminder');
+      toast({ message: 'Removed from Inbox' });
+    } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to delete reminder');
+      await loadReminders();
+    }
+  };
+
+  const handleClearDoneReminders = async () => {
+    const done = reminders.filter((r) => r.content.completed);
+    if (done.length === 0) return;
+    const doneIds = new Set(done.map((d) => d.block_id));
+    setReminders((prev) => prev.filter((r) => !doneIds.has(r.block_id)));
+    setActiveBlocks((prev) => prev.filter((b) => !doneIds.has(b.id)));
+    try {
+      await Promise.all(
+        done.map((d) => fetch(`/api/v1/blocks/${d.block_id}`, { method: 'DELETE' }))
+      );
+      toast({ message: 'Cleared completed reminders' });
+    } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to clear completed reminders');
+      await loadReminders();
+    }
+  };
+
+  const handleDeleteActivity = async (id: string) => {
+    setActivityLog((prev) => prev.filter((entry) => entry.id !== id));
+    try {
+      const res = await fetch(`/api/v1/activity/${id}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('Failed to delete Inbox item');
+    } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to delete Inbox item');
+      await loadActivity();
+    }
+  };
+
+  const handleClearActivityIds = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    setActivityLog((prev) => prev.filter((entry) => !idSet.has(entry.id)));
+    try {
+      const res = await fetch('/api/v1/activity', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      if (!res.ok) throw new Error('Failed to clear Inbox items');
+    } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to clear Inbox items');
+      await loadActivity();
+    }
+  };
+
   /** Applies a change to one page in the list and, when open, in the editor. */
   const patchLocalPage = (pageId: string, change: Partial<Page>) => {
     setPages((prev) => prev.map((p) => (p.id === pageId ? { ...p, ...change } : p)));
@@ -1150,7 +1235,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         tasksActive={activeView === 'tasks'}
         openTasksCount={openTasksCount}
         inboxOpen={inboxOpen}
-        inboxCount={incompleteReminderCount}
+        inboxCount={inboxBadgeCount}
         expanded={expanded}
         onToggleExpanded={toggleExpanded}
         onOpenSearch={openSearch}
@@ -1187,6 +1272,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       {inboxOpen && (
         <InboxPanel
           left={layout.collapsed ? 0 : layout.width}
+          currentUserEmail={userEmail}
           activity={activityLog}
           reminders={reminders}
           showCompleted={showCompletedReminders}
@@ -1196,7 +1282,16 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           }}
           pagesById={pagesById}
           onToggleReminder={(item) => void handleToggleReminder(item)}
+          onDeleteReminder={(item) => void handleDeleteReminder(item)}
+          onClearDoneReminders={() => void handleClearDoneReminders()}
+          onDeleteActivity={(id) => void handleDeleteActivity(id)}
+          onClearActivityIds={(ids) => void handleClearActivityIds(ids)}
           onOpenPage={selectPage}
+          onOpenPageComments={(pid) => {
+            selectPage(pid);
+            setInboxOpen(false);
+            setCommentsOpen(true);
+          }}
           onClose={() => setInboxOpen(false)}
           onRefresh={() => {
             void loadActivity();
@@ -1395,6 +1490,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           open={commentsOpen}
           pageTitle={activePage.title || 'Untitled'}
           comments={comments}
+          members={members}
           onClose={() => setCommentsOpen(false)}
           onCreateComment={handleCreateComment}
           onResolveComment={handleResolveComment}

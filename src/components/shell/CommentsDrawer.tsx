@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
-import { CheckCircle2, MessageSquare, RotateCcw, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AtSign, CheckCircle2, MessageSquare, RotateCcw, Trash2, User, X } from 'lucide-react';
+import { formatMentionDisplayName, splitCommentMentions } from '@/lib/mentions';
 import { formatRelativeTime } from '@/lib/relative-time';
 import type { PageComment } from '@/lib/types';
 
@@ -9,6 +10,7 @@ export interface CommentsDrawerProps {
   open: boolean;
   pageTitle: string;
   comments: PageComment[];
+  members?: string[];
   loading?: boolean;
   onClose: () => void;
   onCreateComment: (body: string) => Promise<void>;
@@ -32,6 +34,7 @@ export function CommentsDrawer({
   open,
   pageTitle,
   comments,
+  members = [],
   loading = false,
   onClose,
   onCreateComment,
@@ -40,10 +43,13 @@ export function CommentsDrawer({
 }: CommentsDrawerProps) {
   const [filter, setFilter] = useState<CommentFilter>('open');
   const [draft, setDraft] = useState('');
+  const [mentionQuery, setMentionQuery] = useState<{ start: number; end: number; query: string } | null>(null);
+  const [mentionIdx, setMentionIdx] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const tabsId = useId();
 
   useEffect(() => {
@@ -51,7 +57,58 @@ export function CommentsDrawer({
     panelRef.current?.focus();
   }, [open]);
 
+  const mentionMatches = useMemo(() => {
+    if (!mentionQuery) return [];
+    const q = mentionQuery.query.trim().toLowerCase();
+    return members
+      .map((email) => ({ email, name: formatMentionDisplayName(email) }))
+      .filter(
+        (m) =>
+          !q ||
+          m.name.toLowerCase().includes(q) ||
+          m.email.toLowerCase().includes(q)
+      );
+  }, [members, mentionQuery]);
+
   if (!open) return null;
+
+  const updateMentionFromCursor = (value: string, cursor: number | null) => {
+    if (cursor === null || members.length === 0) {
+      setMentionQuery(null);
+      return;
+    }
+    const before = value.slice(0, cursor);
+    const match = before.match(/(?:^|\s)@([^\s@]*)$/);
+    if (!match) {
+      setMentionQuery(null);
+      return;
+    }
+    const query = match[1] ?? '';
+    const start = cursor - query.length - 1;
+    setMentionQuery({ start, end: cursor, query });
+    setMentionIdx(0);
+  };
+
+  const applyMentionChoice = (email: string) => {
+    if (!mentionQuery) return;
+    const displayName = formatMentionDisplayName(email);
+    const sameNameCount = members.filter(
+      (m) => formatMentionDisplayName(m).toLowerCase() === displayName.toLowerCase()
+    ).length;
+    const token = sameNameCount > 1 ? `@${email} ` : `@${displayName} `;
+    const nextDraft =
+      draft.slice(0, mentionQuery.start) + token + draft.slice(mentionQuery.end);
+    const nextCursor = mentionQuery.start + token.length;
+    setDraft(nextDraft);
+    setMentionQuery(null);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  };
 
   const openComments = comments.filter((c) => !c.resolved_at);
   const resolvedComments = comments.filter((c) => Boolean(c.resolved_at));
@@ -240,7 +297,19 @@ export function CommentsDrawer({
                   </div>
 
                   <p className="mt-2 whitespace-pre-wrap break-words text-sm text-fg">
-                    {comment.body}
+                    {splitCommentMentions(comment.body, members).map((seg, i) =>
+                      seg.email ? (
+                        <span
+                          key={i}
+                          title={seg.email}
+                          className="rounded bg-accent/15 px-1 py-0.5 text-[13px] font-medium text-accent"
+                        >
+                          {seg.text}
+                        </span>
+                      ) : (
+                        <span key={i}>{seg.text}</span>
+                      )
+                    )}
                   </p>
 
                   {isResolved && comment.resolved_at && (
@@ -255,27 +324,115 @@ export function CommentsDrawer({
         )}
       </div>
 
-      <form onSubmit={(e) => void handleSubmit(e)} className="border-t border-line bg-bg p-3">
+      <form onSubmit={(e) => void handleSubmit(e)} className="relative border-t border-line bg-bg p-3">
+        {mentionQuery && mentionMatches.length > 0 && (
+          <div
+            role="listbox"
+            aria-label="Mention teammate"
+            className="absolute bottom-full left-3 right-3 z-50 mb-1.5 max-h-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 shadow-popover"
+          >
+            <p className="px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-tertiary">
+              Mention user (sends to Inbox)
+            </p>
+            {mentionMatches.map((m, idx) => (
+              <button
+                key={m.email}
+                type="button"
+                role="option"
+                aria-selected={idx === mentionIdx}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyMentionChoice(m.email);
+                }}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs ${
+                  idx === mentionIdx ? 'bg-hover text-fg' : 'text-fg-secondary hover:bg-hover/60'
+                }`}
+              >
+                <User className="size-3.5 shrink-0 text-fg-tertiary" aria-hidden />
+                <span className="truncate font-medium text-fg">{m.name}</span>
+                <span className="ml-auto truncate text-[11px] text-fg-tertiary">{m.email}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <label htmlFor="page-comment-composer" className="sr-only">
           Add a comment
         </label>
         <textarea
+          ref={textareaRef}
           id="page-comment-composer"
           rows={3}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            updateMentionFromCursor(e.target.value, e.target.selectionStart);
+          }}
+          onClick={(e) =>
+            updateMentionFromCursor(e.currentTarget.value, e.currentTarget.selectionStart)
+          }
           onKeyDown={(e) => {
+            if (mentionQuery && mentionMatches.length > 0) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setMentionIdx((i) => (i + 1) % mentionMatches.length);
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setMentionIdx((i) => (i - 1 + mentionMatches.length) % mentionMatches.length);
+                return;
+              }
+              if (e.key === 'Enter' || e.key === 'Tab') {
+                e.preventDefault();
+                const picked = mentionMatches[mentionIdx];
+                if (picked) applyMentionChoice(picked.email);
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                setMentionQuery(null);
+                return;
+              }
+            }
             if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
               e.preventDefault();
               void handleSubmit();
             }
           }}
-          placeholder="Add a comment…"
+          placeholder="Add a comment… Type @ to mention a teammate"
           disabled={submitting}
           className="w-full resize-none rounded-md border border-line bg-surface px-2.5 py-2 text-sm text-fg outline-none placeholder:text-fg-tertiary focus:border-accent disabled:opacity-50"
         />
         <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="text-[11px] text-fg-tertiary">⌘/Ctrl + Enter to post</span>
+          <div className="flex items-center gap-1.5">
+            {members.length > 0 && (
+              <button
+                type="button"
+                title="Mention a teammate (@)"
+                onClick={() => {
+                  const el = textareaRef.current;
+                  const pos = el?.selectionStart ?? draft.length;
+                  const prefix = pos > 0 && !/\s/.test(draft[pos - 1]) ? ' @' : '@';
+                  const next = draft.slice(0, pos) + prefix + draft.slice(pos);
+                  const nextPos = pos + prefix.length;
+                  setDraft(next);
+                  updateMentionFromCursor(next, nextPos);
+                  requestAnimationFrame(() => {
+                    if (textareaRef.current) {
+                      textareaRef.current.focus();
+                      textareaRef.current.setSelectionRange(nextPos, nextPos);
+                    }
+                  });
+                }}
+                className="btn-press inline-flex items-center gap-1 rounded border border-line px-1.5 py-1 text-[11px] font-medium text-fg-secondary hover:bg-hover hover:text-fg"
+              >
+                <AtSign className="size-3" aria-hidden />
+                <span>Mention</span>
+              </button>
+            )}
+            <span className="text-[11px] text-fg-tertiary">⌘/Ctrl + Enter</span>
+          </div>
           <button
             type="submit"
             disabled={submitting || !draft.trim()}

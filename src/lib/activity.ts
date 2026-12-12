@@ -19,6 +19,14 @@ export function describeActivity(entry: Pick<ActivityLogEntry, 'action' | 'diff'
       return `added ${subject} to a database`;
     case 'update_properties':
       return `updated the properties of ${subject}`;
+    case 'mention_in_comment': {
+      const target = typeof entry.diff?.mentioned_email === 'string' ? entry.diff.mentioned_email : 'you';
+      return `mentioned ${target} in a comment on ${subject}`;
+    }
+    case 'mention_in_page': {
+      const target = typeof entry.diff?.mentioned_email === 'string' ? entry.diff.mentioned_email : 'you';
+      return `mentioned ${target} on ${subject}`;
+    }
     default:
       return entry.action.replace(/_/g, ' ');
   }

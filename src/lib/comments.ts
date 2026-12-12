@@ -1,5 +1,6 @@
+import { extractMentionedEmails } from './mentions';
 import { HttpError, type PageComment } from './types';
-import { assertNoDbError, resolveDb, type WorkspaceClient } from './workspace';
+import { assertNoDbError, logActivity, resolveDb, type WorkspaceClient } from './workspace';
 
 export async function listComments(
   pageId: string,
@@ -59,7 +60,33 @@ export async function createComment(
 
   const { data, error } = await client.from('page_comments').insert(row).select('*').single();
   assertNoDbError(error, 'Failed to create comment');
-  return data as PageComment;
+  const created = data as PageComment;
+
+  try {
+    const members = await listWorkspaceMembers(client);
+    const mentioned = extractMentionedEmails({ text: body }, members);
+    for (const email of mentioned) {
+      await logActivity(
+        {
+          entity_type: 'page',
+          entity_id: input.page_id,
+          actor: input.author_email,
+          action: 'mention_in_comment',
+          diff: {
+            mentioned_email: email,
+            snippet: body.slice(0, 160),
+            comment_id: created.id,
+            ...(row.block_id ? { block_id: row.block_id } : {}),
+          },
+        },
+        client
+      );
+    }
+  } catch {
+    // Best-effort notification logging so mock DBs without allowed_emails/activity_log still succeed.
+  }
+
+  return created;
 }
 
 export async function resolveComment(

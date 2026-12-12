@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getServiceClient } from './supabase';
+import { extractMentionedEmails, extractTextFromBlockContent } from './mentions';
 import {
   PLAIN_ANNOTATIONS,
   RICH_TEXT_TYPES,
@@ -1217,6 +1218,41 @@ export async function addBlocks(
     }
   }
 
+  if (inserted.some((b) => extractTextFromBlockContent(b.content).includes('@') || Array.isArray(b.rich_text))) {
+    try {
+      const { data: emailRows } = await client.from('allowed_emails').select('email');
+      const members = ((emailRows ?? []) as Array<{ email: string }>).map((r) => r.email).filter(Boolean);
+      if (members.length > 0) {
+        for (const b of inserted) {
+          const mentioned = extractMentionedEmails(
+            { content: b.content, richText: b.rich_text ?? null },
+            members
+          );
+          if (mentioned.length === 0) continue;
+          const snippet = extractTextFromBlockContent(b.content).trim().slice(0, 160);
+          for (const email of mentioned) {
+            await logActivity(
+              {
+                entity_type: 'page',
+                entity_id: pageId,
+                actor,
+                action: 'mention_in_page',
+                diff: {
+                  mentioned_email: email,
+                  snippet,
+                  block_id: b.id,
+                },
+              },
+              client
+            );
+          }
+        }
+      }
+    } catch {
+      // Best-effort mention notifications.
+    }
+  }
+
   return inserted;
 }
 
@@ -1236,7 +1272,8 @@ async function assertBlockPageWritable(client: WorkspaceDb, pageId: string | und
 export async function updateBlock(
   blockId: string,
   patch: { type?: BlockType; content?: unknown; rich_text?: RichTextSpan[] | null; position?: number },
-  db?: WorkspaceClient
+  db?: WorkspaceClient,
+  actor?: string
 ): Promise<Block> {
   const client = resolveDb(db);
   const { data: existingData, error: fetchError } = await client
@@ -1289,7 +1326,54 @@ export async function updateBlock(
     .single();
 
   assertNoDbError(error, 'Failed to update block');
-  return serializeBlock(data as Block);
+  const updated = serializeBlock(data as Block);
+
+  if (actor && (patch.content !== undefined || patch.rich_text !== undefined)) {
+    const hasPotentialMention =
+      extractTextFromBlockContent(updated.content).includes('@') || Array.isArray(updated.rich_text);
+    if (hasPotentialMention) {
+      try {
+        const { data: emailRows } = await client.from('allowed_emails').select('email');
+        const members = ((emailRows ?? []) as Array<{ email: string }>).map((r) => r.email).filter(Boolean);
+        if (members.length > 0) {
+          const prevSet = new Set(
+            extractMentionedEmails(
+              { content: existing.content, richText: existing.rich_text ?? null },
+              members
+            )
+          );
+          const nextMentions = extractMentionedEmails(
+            { content: updated.content, richText: updated.rich_text ?? null },
+            members
+          );
+          const newlyMentioned = nextMentions.filter((e) => !prevSet.has(e));
+          if (newlyMentioned.length > 0) {
+            const snippet = extractTextFromBlockContent(updated.content).trim().slice(0, 160);
+            for (const email of newlyMentioned) {
+              await logActivity(
+                {
+                  entity_type: 'page',
+                  entity_id: updated.page_id,
+                  actor,
+                  action: 'mention_in_page',
+                  diff: {
+                    mentioned_email: email,
+                    snippet,
+                    block_id: updated.id,
+                  },
+                },
+                client
+              );
+            }
+          }
+        }
+      } catch {
+        // Best-effort mention notifications.
+      }
+    }
+  }
+
+  return updated;
 }
 
 export async function deleteBlock(blockId: string, db?: WorkspaceClient): Promise<void> {
@@ -1455,7 +1539,8 @@ export async function batchSaveBlocks(
         content: item.content,
         rich_text: item.rich_text,
       },
-      client
+      client,
+      actor
     );
   }
 
@@ -1748,6 +1833,30 @@ export async function listActivity(
 
   const limit = typeof opts.limit === 'number' && opts.limit > 0 ? opts.limit : 50;
   return rows.slice(0, limit);
+}
+
+export async function deleteActivity(activityId: string, db?: WorkspaceClient): Promise<void> {
+  const client = resolveDb(db);
+  const { data: existing, error: fetchError } = await client
+    .from('activity_log')
+    .select('id')
+    .eq('id', activityId)
+    .maybeSingle();
+  assertNoDbError(fetchError, 'Failed to look up activity entry');
+  if (!existing) {
+    throw new HttpError(404, 'Activity entry not found', 'NOT_FOUND');
+  }
+  const { error } = await client.from('activity_log').delete().eq('id', activityId);
+  assertNoDbError(error, 'Failed to delete activity entry');
+}
+
+export async function deleteActivities(ids: readonly string[], db?: WorkspaceClient): Promise<number> {
+  const cleanIds = ids.map((id) => id.trim()).filter(Boolean);
+  if (cleanIds.length === 0) return 0;
+  const client = resolveDb(db);
+  const { error } = await client.from('activity_log').delete().in('id', cleanIds);
+  assertNoDbError(error, 'Failed to delete activity entries');
+  return cleanIds.length;
 }
 
 function matchesFilter(page: Page, filter: DatabaseFilter): boolean {
