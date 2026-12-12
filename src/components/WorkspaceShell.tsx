@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { getBrowserClient } from '@/lib/supabase-browser';
 import { getAncestorIds } from '@/lib/page-tree';
+import { buildMemberPresenceList, type PresencePayload } from '@/lib/presence';
 import { TaktisLogo } from './ui/TaktisLogo';
 import { useToast } from './ui/Toast';
 import type {
@@ -116,6 +117,8 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
   const [tasks, setTasks] = useState<WorkspaceTask[]>([]);
   const [members, setMembers] = useState<string[]>([userEmail]);
+  const [presenceState, setPresenceState] = useState<Record<string, Record<string, unknown>[]>>({});
+  const [presenceConnected, setPresenceConnected] = useState(false);
   const [comments, setComments] = useState<PageComment[]>([]);
   const [backlinks, setBacklinks] = useState<BacklinkItem[]>([]);
 
@@ -129,6 +132,22 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const dirtyBlockIdsRef = useRef<Set<string>>(new Set());
   const activeEditingBlockIdRef = useRef<string | null>(null);
   const dirtyPageMetaRef = useRef(false);
+  const presenceChannelRef = useRef<ReturnType<ReturnType<typeof getBrowserClient>['channel']> | null>(null);
+  const onlineAtRef = useRef<string>(new Date().toISOString());
+  const currentPresencePayloadRef = useRef<PresencePayload>({
+    email: userEmail,
+    activeView: 'home',
+    pageId: null,
+    pageTitle: null,
+    onlineAt: onlineAtRef.current,
+  });
+  currentPresencePayloadRef.current = {
+    email: userEmail,
+    activeView,
+    pageId: activeView === 'page' ? activePageId : null,
+    pageTitle: activeView === 'page' ? (activePage?.title || 'Untitled') : null,
+    onlineAt: onlineAtRef.current,
+  };
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -539,6 +558,69 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       void supabase.removeChannel(channel);
     };
   }, [loadPages, loadPageDetail, loadAllFiles, loadReminders, leavePage]);
+
+  // Workspace-wide Supabase Realtime Presence (online/offline status + active page/view).
+  useEffect(() => {
+    if (!userEmail) return;
+    let supabase;
+    try {
+      supabase = getBrowserClient();
+    } catch {
+      return;
+    }
+
+    onlineAtRef.current = new Date().toISOString();
+    const channel = supabase.channel('workspace-presence', {
+      config: { presence: { key: userEmail.toLowerCase() } },
+    });
+    presenceChannelRef.current = channel;
+
+    const syncPresence = () => {
+      const state = channel.presenceState<Record<string, unknown>>();
+      setPresenceState(state as Record<string, Record<string, unknown>[]>);
+    };
+
+    channel
+      .on('presence', { event: 'sync' }, syncPresence)
+      .on('presence', { event: 'join' }, syncPresence)
+      .on('presence', { event: 'leave' }, syncPresence)
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          setPresenceConnected(true);
+          void channel.track({
+            ...currentPresencePayloadRef.current,
+            onlineAt: onlineAtRef.current,
+          });
+        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setPresenceConnected(false);
+        }
+      });
+
+    return () => {
+      presenceChannelRef.current = null;
+      setPresenceConnected(false);
+      void channel.untrack();
+      void supabase.removeChannel(channel);
+    };
+  }, [userEmail]);
+
+  const activePageTitle = activePage?.title ?? null;
+  useEffect(() => {
+    const channel = presenceChannelRef.current;
+    if (!presenceConnected || !channel) return;
+    void channel.track({
+      email: userEmail,
+      activeView,
+      pageId: activeView === 'page' ? activePageId : null,
+      pageTitle: activeView === 'page' ? (activePageTitle || 'Untitled') : null,
+      onlineAt: onlineAtRef.current,
+    });
+  }, [activeView, activePageId, activePageTitle, presenceConnected, userEmail]);
+
+  const memberPresence = useMemo(
+    () => buildMemberPresenceList(members, presenceState, userEmail, presenceConnected),
+    [members, presenceState, userEmail, presenceConnected],
+  );
 
   const openSearch = useCallback(() => {
     void loadAllFiles();
@@ -1108,6 +1190,8 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           openCommentsCount={openCommentsCount}
           wordCount={activePage ? pageWordCount : undefined}
           sectionLabel={activeView === 'tasks' ? 'Tasks' : undefined}
+          memberPresence={memberPresence}
+          onOpenTasks={openTasks}
           onUpdatePageSettings={(id, settings) => {
             setPages((prev) => prev.map((p) => (p.id === id ? { ...p, page_settings: settings } : p)));
             setActivePage((prev) => (prev && prev.id === id ? { ...prev, page_settings: settings } : prev));

@@ -20,10 +20,12 @@ import {
 import { formatEditedStamp } from '@/lib/activity';
 import { getAncestors } from '@/lib/page-tree';
 import { formatRelativeTimeShort } from '@/lib/relative-time';
+import type { MemberPresence } from '@/lib/presence';
 import type { Page, PageFont, PageSettings } from '@/lib/types';
 import { PageIcon } from '../PageIconPicker';
 import { FloatingMenu, MenuItem, MenuSeparator } from '../ui/FloatingMenu';
 import { type ActivityLoader, PageActivityPanel } from './PageActivityPanel';
+import { PresenceIndicator } from './PresenceIndicator';
 
 /** Event the page menu fires so the open editor can switch between normal and full width. */
 export const PAGE_WIDTH_EVENT = 'taktis:page-width';
@@ -63,6 +65,8 @@ export interface TopBarProps {
   wordCount?: number;
   sectionLabel?: string;
   activityLoader?: ActivityLoader;
+  memberPresence?: MemberPresence[];
+  onOpenTasks?: () => void;
 }
 
 function Crumb({
@@ -261,6 +265,14 @@ export function TopBar(props: TopBarProps) {
           <span className="mr-1.5 hidden whitespace-nowrap text-fg-tertiary sm:inline">
             Edited {formatRelativeTimeShort(page.updated_at, now)}
           </span>
+        )}
+
+        {props.memberPresence && props.memberPresence.length > 0 && (
+          <PresenceIndicator
+            members={props.memberPresence}
+            onSelectPage={props.onSelectPage}
+            onOpenTasks={props.onOpenTasks}
+          />
         )}
 
         <button
