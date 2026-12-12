@@ -51,9 +51,10 @@ describe('isTextEditableFile', () => {
 });
 
 describe('validateBlockContent', () => {
-  it('exposes all 17 expected block types', () => {
-    assert.equal(BLOCK_TYPES.length, 17);
+  it('exposes all 18 expected block types', () => {
+    assert.equal(BLOCK_TYPES.length, 18);
     assert.ok(BLOCK_TYPES.includes('paragraph'));
+    assert.ok(BLOCK_TYPES.includes('table'));
     assert.ok(BLOCK_TYPES.includes('kanban'));
     assert.ok(BLOCK_TYPES.includes('reminder'));
     assert.ok(BLOCK_TYPES.includes('file'));
@@ -88,6 +89,10 @@ describe('validateBlockContent', () => {
       checked: false,
     });
     assert.deepEqual(validateBlockContent('divider', {}), {});
+    assert.deepEqual(validateBlockContent('table', { rows: [['A', 'B'], ['1', '2']] }), {
+      rows: [['A', 'B'], ['1', '2']],
+      has_header: true,
+    });
   });
 
   it('throws HttpError 400 when content is not an object', () => {

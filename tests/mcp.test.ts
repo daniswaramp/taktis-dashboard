@@ -134,9 +134,18 @@ describe('MCP protocol lifecycle & discovery', () => {
       'move_page',
       'set_favorite',
       'list_favorites',
+      // Added with global task tracker (Kanban + Calendar) and page comments.
+      'list_tasks',
+      'create_task',
+      'update_task',
+      'delete_task',
+      'list_comments',
+      'create_comment',
+      'resolve_comment',
+      'delete_comment',
     ];
 
-    assert.equal(MCP_TOOLS.length, 29);
+    assert.equal(MCP_TOOLS.length, 37);
 
     const res = await handleMcpRequest(
       { jsonrpc: '2.0', id: 2, method: 'tools/list' },
@@ -144,7 +153,7 @@ describe('MCP protocol lifecycle & discovery', () => {
     );
     assert.ok(res && 'result' in res);
     const { tools } = res.result as { tools: typeof MCP_TOOLS };
-    assert.equal(tools.length, 29);
+    assert.equal(tools.length, 37);
     assert.deepEqual(
       tools.map((t) => t.name),
       expectedNames

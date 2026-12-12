@@ -14,6 +14,7 @@ import {
   validateDatabaseSchema,
   validatePageProperties,
   type ActivityLogEntry,
+  type BacklinkItem,
   type Block,
   type BlockType,
   type BulkPageInput,
@@ -66,12 +67,12 @@ export interface WorkspaceDb {
 
 export type WorkspaceClient = SupabaseClient | WorkspaceDb;
 
-function resolveDb(db?: WorkspaceClient): WorkspaceDb {
+export function resolveDb(db?: WorkspaceClient): WorkspaceDb {
   const client = db ?? getServiceClient();
   return client as unknown as WorkspaceDb;
 }
 
-function assertNoDbError(error: WorkspaceQueryError | null, context: string): void {
+export function assertNoDbError(error: WorkspaceQueryError | null, context: string): void {
   if (error) {
     throw new HttpError(500, `${context}: ${error.message}`, 'DB_ERROR');
   }
@@ -2126,4 +2127,112 @@ export async function migrateKanbanBlockToDatabase(
   );
 
   return { database, itemsCreated };
+}
+
+/**
+ * Duplicate a live page and its blocks as a sibling under the same parent.
+ */
+export async function duplicatePage(
+  pageId: string,
+  actor: string,
+  db?: WorkspaceClient
+): Promise<{ page: Page; blocks: Block[] }> {
+  const client = resolveDb(db);
+  const { page: source, blocks: sourceBlocks } = await getPageWithBlocks(pageId, client);
+
+  const created = await createPage(
+    {
+      title: `${source.title || 'Untitled'} (Copy)`,
+      parent_id: source.parent_id,
+      icon: source.icon,
+      is_template: source.is_template,
+      is_database: source.is_database,
+      database_schema: source.database_schema,
+      properties: source.properties,
+      actor,
+    },
+    client
+  );
+
+  // Preserve cover and page settings if present.
+  let finalPage = created;
+  if (source.cover_url || source.page_settings || source.cover_position !== undefined) {
+    finalPage = await updatePage(
+      created.id,
+      {
+        cover_url: source.cover_url ?? null,
+        cover_position: source.cover_position ?? 50,
+        page_settings: source.page_settings,
+        actor,
+      },
+      client
+    );
+  }
+
+  const blockInputs = sourceBlocks.map((b, i) => ({
+    type: b.type,
+    content: b.content,
+    rich_text: b.rich_text ?? null,
+    position: i,
+  }));
+
+  const clonedBlocks =
+    blockInputs.length > 0 ? await addBlocks(finalPage.id, blockInputs, actor, client) : [];
+
+  return { page: finalPage, blocks: clonedBlocks };
+}
+
+/**
+ * List live pages whose blocks link to or embed `pageId` (via child_page, database_view, or inline page link).
+ */
+export async function listBacklinks(
+  pageId: string,
+  db?: WorkspaceClient
+): Promise<BacklinkItem[]> {
+  const client = resolveDb(db);
+  await requireLivePage(client, pageId, 'read');
+
+  const [pagesRes, blocksRes] = await Promise.all([
+    client.from('pages').select('id, title, icon, archived').eq('archived', false),
+    client.from('blocks').select('id, page_id, type, content, rich_text'),
+  ]);
+
+  assertNoDbError(pagesRes.error, 'Failed to list pages for backlinks');
+  assertNoDbError(blocksRes.error, 'Failed to list blocks for backlinks');
+
+  const pageMap = new Map<string, { title: string; icon: string | null }>();
+  for (const p of (pagesRes.data ?? []) as Array<{ id: string; title: string; icon: string | null }>) {
+    pageMap.set(p.id, { title: p.title, icon: p.icon });
+  }
+
+  const targetHref = `#page:${pageId}`;
+  const out: BacklinkItem[] = [];
+  const seenPages = new Set<string>();
+
+  for (const b of (blocksRes.data ?? []) as Block[]) {
+    if (b.page_id === pageId || seenPages.has(b.page_id)) continue;
+    const owner = pageMap.get(b.page_id);
+    if (!owner) continue;
+
+    const c = b.content ?? {};
+    const matchesChild = b.type === 'child_page' && c.child_page_id === pageId;
+    const matchesDb = b.type === 'database_view' && c.database_id === pageId;
+    const matchesSpan =
+      Array.isArray(b.rich_text) && b.rich_text.some((s) => s.href === targetHref);
+    const text = typeof c.text === 'string' ? c.text : typeof c.title === 'string' ? c.title : '';
+    const matchesText = text.includes(pageId);
+
+    if (matchesChild || matchesDb || matchesSpan || matchesText) {
+      seenPages.add(b.page_id);
+      out.push({
+        page_id: b.page_id,
+        page_title: owner.title || 'Untitled',
+        page_icon: owner.icon ?? null,
+        block_id: b.id,
+        snippet: text.slice(0, 120) || (matchesChild ? 'Embedded sub-page' : 'Linked reference'),
+      });
+    }
+  }
+
+  return out;
 }

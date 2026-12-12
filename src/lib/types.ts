@@ -13,6 +13,7 @@ export const BLOCK_TYPES = [
   'callout',
   'code',
   'divider',
+  'table',
   'child_page',
   'kanban',
   'reminder',
@@ -197,6 +198,53 @@ export interface Block {
   updated_by?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export const TASK_STATUSES = ['todo', 'in_progress', 'review', 'done'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+export type TaskPriority = (typeof TASK_PRIORITIES)[number];
+
+export interface WorkspaceTask {
+  id: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  assignee_email: string | null;
+  start_date: string | null;
+  due_date: string | null;
+  position: number;
+  tags: string[];
+  linked_page_id: string | null;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PageComment {
+  id: string;
+  page_id: string;
+  block_id: string | null;
+  author_email: string;
+  body: string;
+  resolved_at: string | null;
+  created_at: string;
+}
+
+export interface BacklinkItem {
+  page_id: string;
+  page_title: string;
+  page_icon: string | null;
+  block_id: string;
+  snippet: string;
+}
+
+export interface TableContent {
+  rows: string[][];
+  has_header?: boolean;
 }
 
 export interface KanbanCard {
@@ -666,6 +714,17 @@ export function validateBlockContent(
       };
     case 'divider':
       return {};
+    case 'table': {
+      const rawRows = Array.isArray(obj.rows) ? obj.rows : [['', ''], ['', '']];
+      const rows = rawRows.map((row) =>
+        Array.isArray(row) ? row.map((cell) => (typeof cell === 'string' ? cell : String(cell ?? ''))) : ['']
+      );
+      if (rows.length === 0) rows.push(['', '']);
+      return {
+        rows,
+        has_header: obj.has_header !== undefined ? Boolean(obj.has_header) : true,
+      };
+    }
     case 'child_page': {
       const childPageId = readOptionalString(obj, 'child_page_id', '').trim();
       if (!childPageId) {

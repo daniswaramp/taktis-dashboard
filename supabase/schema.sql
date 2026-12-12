@@ -323,3 +323,81 @@ create policy "Allow authenticated read import_archives"
   for select
   to authenticated
   using (true);
+
+-- Global workspace tasks (Kanban + Calendar), independent of pages.
+create table if not exists public.workspace_tasks (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  description text not null default '',
+  status text not null default 'todo' check (status in ('todo', 'in_progress', 'review', 'done')),
+  priority text not null default 'medium' check (priority in ('low', 'medium', 'high', 'urgent')),
+  assignee_email text default null,
+  start_date date default null,
+  due_date date default null,
+  position double precision not null default 0,
+  tags jsonb not null default '[]'::jsonb,
+  linked_page_id uuid references public.pages(id) on delete set null,
+  created_by text,
+  updated_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists workspace_tasks_status_pos_idx on public.workspace_tasks (status, position);
+create index if not exists workspace_tasks_due_date_idx on public.workspace_tasks (due_date);
+
+drop trigger if exists set_workspace_tasks_updated_at on public.workspace_tasks;
+create trigger set_workspace_tasks_updated_at
+  before update on public.workspace_tasks
+  for each row execute function public.set_updated_at();
+
+alter table public.workspace_tasks enable row level security;
+
+drop policy if exists "workspace_tasks_select_allowed" on public.workspace_tasks;
+create policy "workspace_tasks_select_allowed"
+  on public.workspace_tasks
+  for select
+  to authenticated
+  using (public.is_allowed_user());
+
+-- Page & block comments
+create table if not exists public.page_comments (
+  id uuid primary key default gen_random_uuid(),
+  page_id uuid not null references public.pages(id) on delete cascade,
+  block_id uuid default null,
+  author_email text not null,
+  body text not null,
+  resolved_at timestamptz default null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists page_comments_page_created_idx on public.page_comments (page_id, created_at);
+
+alter table public.page_comments enable row level security;
+
+drop policy if exists "page_comments_select_allowed" on public.page_comments;
+create policy "page_comments_select_allowed"
+  on public.page_comments
+  for select
+  to authenticated
+  using (public.is_allowed_user());
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'workspace_tasks'
+    ) then
+      alter publication supabase_realtime add table public.workspace_tasks;
+    end if;
+
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'page_comments'
+    ) then
+      alter publication supabase_realtime add table public.page_comments;
+    end if;
+  end if;
+end
+$$;

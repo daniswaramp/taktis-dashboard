@@ -1011,6 +1011,36 @@ const OPENAPI_SPEC = {
         },
       },
     },
+    '/api/v1/tasks': {
+      get: { summary: 'List global workspace tasks (Kanban & Calendar)', responses: { '200': { description: 'Tasks list' } } },
+      post: { summary: 'Create a global workspace task', responses: { '201': { description: 'Created task' } } },
+    },
+    '/api/v1/tasks/{id}': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      patch: { summary: 'Update a global workspace task', responses: { '200': { description: 'Updated task' } } },
+      delete: { summary: 'Delete a global workspace task', responses: { '200': { description: 'Deleted' } } },
+    },
+    '/api/v1/pages/{id}/comments': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { summary: 'List comments on a page', responses: { '200': { description: 'Comments list' } } },
+      post: { summary: 'Create a comment on a page or block', responses: { '201': { description: 'Created comment' } } },
+    },
+    '/api/v1/comments/{id}': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      patch: { summary: 'Resolve or reopen a comment', responses: { '200': { description: 'Updated comment' } } },
+      delete: { summary: 'Delete a comment', responses: { '200': { description: 'Deleted' } } },
+    },
+    '/api/v1/pages/{id}/duplicate': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      post: { summary: 'Duplicate a page and its blocks', responses: { '201': { description: 'Duplicated page' } } },
+    },
+    '/api/v1/pages/{id}/backlinks': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } }],
+      get: { summary: 'List pages referencing this page', responses: { '200': { description: 'Backlinks list' } } },
+    },
+    '/api/v1/members': {
+      get: { summary: 'List allowed workspace member emails', responses: { '200': { description: 'Member emails' } } },
+    },
     '/api/v1/activity': {
       get: { summary: 'List recent human and AI agent activity log entries', responses: { '200': { description: 'Activity entries' } } },
     },

@@ -68,6 +68,11 @@ export const SAMPLE_BLOCKS: BlockLike[] = [
   },
   { id: '11111111-0000-4000-8000-00000000000f', type: 'divider', content: {} },
   {
+    id: '11111111-0000-4000-8000-000000000017',
+    type: 'table',
+    content: { rows: [['Tugas', 'PIC'], ['Brief kreatif', 'Danis']], has_header: true },
+  },
+  {
     id: '11111111-0000-4000-8000-000000000010',
     type: 'kanban',
     content: {

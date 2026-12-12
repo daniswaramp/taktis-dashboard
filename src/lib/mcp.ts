@@ -1,4 +1,6 @@
 import { jsonError, requireAuth } from './auth';
+import { createComment, deleteComment, listComments, resolveComment } from './comments';
+import { createTask, deleteTask, listTasks, updateTask } from './tasks';
 import {
   deleteFile,
   downloadFileBuffer,
@@ -20,11 +22,15 @@ import {
 import {
   BLOCK_TYPES,
   HttpError,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
   isTextEditableFile,
   type AuthContext,
   type BlockType,
   type DatabaseFilter,
   type DatabaseSort,
+  type TaskPriority,
+  type TaskStatus,
 } from './types';
 import {
   addBlocks,
@@ -144,6 +150,14 @@ export interface McpServices {
   movePage?: typeof movePage;
   setPageFavorite?: typeof setPageFavorite;
   listFavoritePages?: typeof listFavoritePages;
+  listTasks?: typeof listTasks;
+  createTask?: typeof createTask;
+  updateTask?: typeof updateTask;
+  deleteTask?: typeof deleteTask;
+  listComments?: typeof listComments;
+  createComment?: typeof createComment;
+  resolveComment?: typeof resolveComment;
+  deleteComment?: typeof deleteComment;
 }
 
 type ResolvedMcpServices = Required<McpServices>;
@@ -525,6 +539,118 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       properties: {},
     },
   },
+  {
+    name: 'list_tasks',
+    description: 'List global workspace tasks (Kanban + Calendar), independent of pages.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: [...TASK_STATUSES] },
+        priority: { type: 'string', enum: [...TASK_PRIORITIES] },
+        assignee_email: { type: 'string' },
+        q: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'create_task',
+    description: 'Create a global workspace task on the Kanban board & Calendar.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        description: { type: 'string' },
+        status: { type: 'string', enum: [...TASK_STATUSES] },
+        priority: { type: 'string', enum: [...TASK_PRIORITIES] },
+        assignee_email: { type: ['string', 'null'] },
+        start_date: { type: ['string', 'null'], description: 'YYYY-MM-DD' },
+        due_date: { type: ['string', 'null'], description: 'YYYY-MM-DD' },
+        tags: { type: 'array', items: { type: 'string' } },
+        linked_page_id: { type: ['string', 'null'] },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'update_task',
+    description: 'Update a global workspace task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task_id: { type: 'string' },
+        title: { type: 'string' },
+        description: { type: 'string' },
+        status: { type: 'string', enum: [...TASK_STATUSES] },
+        priority: { type: 'string', enum: [...TASK_PRIORITIES] },
+        assignee_email: { type: ['string', 'null'] },
+        start_date: { type: ['string', 'null'] },
+        due_date: { type: ['string', 'null'] },
+        position: { type: 'number' },
+        tags: { type: 'array', items: { type: 'string' } },
+        linked_page_id: { type: ['string', 'null'] },
+      },
+      required: ['task_id'],
+    },
+  },
+  {
+    name: 'delete_task',
+    description: 'Delete a global workspace task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task_id: { type: 'string' },
+      },
+      required: ['task_id'],
+    },
+  },
+  {
+    name: 'list_comments',
+    description: 'List comments on a workspace page.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string' },
+        include_resolved: { type: 'boolean' },
+      },
+      required: ['page_id'],
+    },
+  },
+  {
+    name: 'create_comment',
+    description: 'Create a comment on a workspace page or block.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page_id: { type: 'string' },
+        block_id: { type: ['string', 'null'] },
+        body: { type: 'string' },
+      },
+      required: ['page_id', 'body'],
+    },
+  },
+  {
+    name: 'resolve_comment',
+    description: 'Resolve or reopen a comment on a page.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        comment_id: { type: 'string' },
+        resolved: { type: 'boolean' },
+      },
+      required: ['comment_id', 'resolved'],
+    },
+  },
+  {
+    name: 'delete_comment',
+    description: 'Delete a comment.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        comment_id: { type: 'string' },
+      },
+      required: ['comment_id'],
+    },
+  },
 ];
 
 const GEMINI_BLOCK_CONTENT_SCHEMA = {
@@ -724,6 +850,14 @@ function resolveServices(overrides?: McpServices): ResolvedMcpServices {
     movePage: overrides?.movePage ?? movePage,
     setPageFavorite: overrides?.setPageFavorite ?? setPageFavorite,
     listFavoritePages: overrides?.listFavoritePages ?? listFavoritePages,
+    listTasks: overrides?.listTasks ?? listTasks,
+    createTask: overrides?.createTask ?? createTask,
+    updateTask: overrides?.updateTask ?? updateTask,
+    deleteTask: overrides?.deleteTask ?? deleteTask,
+    listComments: overrides?.listComments ?? listComments,
+    createComment: overrides?.createComment ?? createComment,
+    resolveComment: overrides?.resolveComment ?? resolveComment,
+    deleteComment: overrides?.deleteComment ?? deleteComment,
   };
 }
 
@@ -871,6 +1005,97 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
   list_favorites: async (_args, _auth, services) => {
     const pages = await services.listFavoritePages();
     return { pages };
+  },
+
+  list_tasks: async (args, _auth, services) => {
+    const status = optionalString(args, 'status') as TaskStatus | undefined;
+    const priority = optionalString(args, 'priority') as TaskPriority | undefined;
+    const assigneeEmail = optionalString(args, 'assignee_email');
+    const q = optionalString(args, 'q');
+    const tasks = await services.listTasks({
+      status,
+      priority,
+      assignee_email: assigneeEmail,
+      q,
+    });
+    return { tasks };
+  },
+
+  create_task: async (args, auth, services) => {
+    const title = requiredNonEmptyString(args, 'title');
+    const task = await services.createTask({
+      title,
+      description: optionalString(args, 'description'),
+      status: optionalString(args, 'status') as TaskStatus | undefined,
+      priority: optionalString(args, 'priority') as TaskPriority | undefined,
+      assignee_email: optionalNullableString(args, 'assignee_email'),
+      start_date: optionalNullableString(args, 'start_date'),
+      due_date: optionalNullableString(args, 'due_date'),
+      tags: Array.isArray(args.tags) ? (args.tags as string[]) : undefined,
+      linked_page_id: optionalNullableString(args, 'linked_page_id'),
+      actor: auth.actor,
+    });
+    return { task };
+  },
+
+  update_task: async (args, auth, services) => {
+    const taskId = requiredNonEmptyString(args, 'task_id');
+    const task = await services.updateTask(taskId, {
+      title: optionalString(args, 'title'),
+      description: optionalString(args, 'description'),
+      status: optionalString(args, 'status') as TaskStatus | undefined,
+      priority: optionalString(args, 'priority') as TaskPriority | undefined,
+      assignee_email: optionalNullableString(args, 'assignee_email'),
+      start_date: optionalNullableString(args, 'start_date'),
+      due_date: optionalNullableString(args, 'due_date'),
+      position: optionalNumber(args, 'position'),
+      tags: Array.isArray(args.tags) ? (args.tags as string[]) : undefined,
+      linked_page_id: optionalNullableString(args, 'linked_page_id'),
+      actor: auth.actor,
+    });
+    return { task };
+  },
+
+  delete_task: async (args, _auth, services) => {
+    const taskId = requiredNonEmptyString(args, 'task_id');
+    await services.deleteTask(taskId);
+    return { ok: true };
+  },
+
+  list_comments: async (args, _auth, services) => {
+    const pageId = requiredNonEmptyString(args, 'page_id');
+    const includeResolved = optionalBoolean(args, 'include_resolved');
+    const comments = await services.listComments(pageId, { includeResolved });
+    return { comments };
+  },
+
+  create_comment: async (args, auth, services) => {
+    const pageId = requiredNonEmptyString(args, 'page_id');
+    const body = requiredNonEmptyString(args, 'body');
+    const blockId = optionalNullableString(args, 'block_id');
+    const comment = await services.createComment({
+      page_id: pageId,
+      block_id: blockId,
+      body,
+      author_email: auth.actor,
+    });
+    return { comment };
+  },
+
+  resolve_comment: async (args, _auth, services) => {
+    const commentId = requiredNonEmptyString(args, 'comment_id');
+    const resolved = optionalBoolean(args, 'resolved');
+    if (resolved === undefined) {
+      throw new HttpError(400, 'Field "resolved" is required and must be a boolean', 'VALIDATION_ERROR');
+    }
+    const comment = await services.resolveComment(commentId, resolved);
+    return { comment };
+  },
+
+  delete_comment: async (args, _auth, services) => {
+    const commentId = requiredNonEmptyString(args, 'comment_id');
+    await services.deleteComment(commentId);
+    return { ok: true };
   },
 
   delete_page: async (args, auth, services) => {
