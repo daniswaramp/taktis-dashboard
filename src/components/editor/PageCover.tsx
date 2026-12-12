@@ -72,7 +72,7 @@ export function PageCover({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         style={resolveCoverStyle(coverUrl, displayPos)}
-        className={`relative h-44 w-full overflow-hidden sm:h-52 ${
+        className={`relative h-[220px] w-full overflow-hidden sm:h-[270px] ${
           repositioning ? 'cursor-ns-resize' : ''
         }`}
       >
@@ -198,7 +198,7 @@ export function PageCover({
                     onChangeCover(preset.id);
                     setPickerOpen(false);
                   }}
-                  style={{ backgroundImage: preset.background }}
+                  style={resolveCoverStyle(preset.id)}
                   className={`h-11 rounded-md border transition hover:scale-[1.03] ${
                     coverUrl === preset.id ? 'border-accent ring-2 ring-accent/40' : 'border-line'
                   }`}

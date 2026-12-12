@@ -2,10 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { ArrowUpRight, MessageCircle } from 'lucide-react';
 import { hasMarkdownSyntax, renderInlineMarkdown } from '@/lib/markdown';
 import { parseNotionMarkdownToBlocks, stripNotionId } from '@/lib/notion-import';
 import { DEFAULT_COVER_URL } from '@/lib/page-covers';
 import {
+  type BacklinkItem,
   type Block,
   type BlockType,
   type FileRecord,
@@ -60,6 +62,8 @@ function getDefaultContent(type: BlockType): Record<string, unknown> {
       return { text: '', language: 'plaintext' };
     case 'divider':
       return {};
+    case 'table':
+      return { rows: [['Name', 'Notes'], ['', '']], has_header: true };
     case 'kanban':
       return createDefaultKanbanContent() as unknown as Record<string, unknown>;
     case 'reminder':
@@ -212,6 +216,9 @@ interface PageEditorProps {
   onDirtyBlockChange: (blockId: string, dirty: boolean) => void;
   onActiveBlockChange: (blockId: string | null) => void;
   onDirtyPageMetaChange: (dirty: boolean) => void;
+  backlinks?: BacklinkItem[];
+  members?: string[];
+  onOpenComments?: (blockId: string | null) => void;
 }
 
 export function PageEditor({
@@ -232,7 +239,11 @@ export function PageEditor({
   onDirtyBlockChange,
   onActiveBlockChange,
   onDirtyPageMetaChange,
+  backlinks = [],
+  members = [],
+  onOpenComments,
 }: PageEditorProps) {
+  const [backlinksOpen, setBacklinksOpen] = useState(false);
   const [slashState, setSlashState] = useState<SlashState | null>(null);
   const [templatePicker, setTemplatePicker] = useState<{
     blockId: string;
@@ -1240,7 +1251,7 @@ export function PageEditor({
       <div
         {...(effectiveReadOnly ? { inert: true, 'aria-readonly': true } : {})}
         className={`relative mx-auto flex min-h-full w-full flex-col py-8 transition-[max-width,padding] duration-150 ${
-          isFullWidth ? 'max-w-none px-4 sm:px-10' : 'max-w-4xl px-6 sm:px-12'
+          isFullWidth ? 'max-w-none px-4 sm:px-10' : 'max-w-[708px] px-4 sm:px-6'
         }`}
       >
         <input
@@ -1338,26 +1349,26 @@ export function PageEditor({
         )}
       </div>
 
-      <div className={`group/header mb-6 border-b border-line pb-4 ${page.cover_url ? '-mt-16' : ''}`}>
+      <div className={`group/header mb-4 pb-2 ${page.cover_url ? '-mt-[58px]' : ''}`}>
         {page.cover_url ? (
-          <div className="mb-3">
+          <div className="mb-2.5">
             <PageIconPicker
               icon={page.icon}
               isDatabase={page.is_database}
               onChange={(nextIcon) => schedulePageMetaSave({ icon: nextIcon })}
-              size="lg"
+              size="xl"
               title="Select page icon or favicon"
             />
           </div>
         ) : null}
 
-        {!effectiveReadOnly && (!page.icon || !page.cover_url) && (
-          <div className="mb-1.5 flex items-center gap-2 text-xs text-fg-tertiary opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100">
+        {!effectiveReadOnly && (
+          <div className="mb-1.5 flex items-center gap-1.5 text-xs text-fg-tertiary opacity-0 transition-opacity group-hover/header:opacity-100 focus-within:opacity-100">
             {!page.icon && (
               <button
                 type="button"
                 onClick={() => schedulePageMetaSave({ icon: '📄' })}
-                className="rounded px-1.5 py-0.5 hover:bg-hover hover:text-fg-secondary"
+                className="rounded px-2 py-1 hover:bg-hover hover:text-fg-secondary"
               >
                 Add icon
               </button>
@@ -1366,9 +1377,19 @@ export function PageEditor({
               <button
                 type="button"
                 onClick={() => schedulePageMetaSave({ cover_url: DEFAULT_COVER_URL })}
-                className="rounded px-1.5 py-0.5 hover:bg-hover hover:text-fg-secondary"
+                className="rounded px-2 py-1 hover:bg-hover hover:text-fg-secondary"
               >
                 Add cover
+              </button>
+            )}
+            {onOpenComments && (
+              <button
+                type="button"
+                onClick={() => onOpenComments(null)}
+                className="inline-flex items-center gap-1.5 rounded bg-hover/60 px-2 py-1 text-fg-secondary hover:bg-hover hover:text-fg"
+              >
+                <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                Add comment
               </button>
             )}
           </div>
@@ -1394,6 +1415,39 @@ export function PageEditor({
             className="min-w-0 flex-1 bg-transparent text-[40px] font-bold leading-tight tracking-tight text-fg outline-none placeholder:text-fg-tertiary"
           />
         </div>
+
+        {backlinks.length > 0 && (
+          <div className="mt-2">
+            <button
+              type="button"
+              onClick={() => setBacklinksOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs text-fg-secondary hover:bg-hover hover:text-fg"
+            >
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {backlinks.length} {backlinks.length === 1 ? 'backlink' : 'backlinks'}
+              </span>
+            </button>
+            {backlinksOpen && (
+              <div className="mt-1.5 space-y-1 rounded-lg border border-line bg-sidebar/60 p-2">
+                {backlinks.map((bl) => (
+                  <button
+                    key={`${bl.page_id}-${bl.block_id}`}
+                    type="button"
+                    onClick={() => onSelectPage(bl.page_id)}
+                    className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs text-fg hover:bg-hover"
+                  >
+                    <PageIcon icon={bl.page_icon} size="xs" />
+                    <span className="font-medium">{bl.page_title}</span>
+                    {bl.snippet && (
+                      <span className="truncate text-fg-tertiary">— {bl.snippet}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {page.updated_by && (
@@ -1529,12 +1583,14 @@ export function PageEditor({
           blocks={blocks}
           files={files}
           allPages={allPages}
+          members={members}
           onBlocksUpdated={onBlocksUpdated}
           onFilesUpdated={onFilesUpdated}
           onSelectPage={onSelectPage}
           onReloadPage={onReloadPage}
           onPagesRefresh={onPagesRefresh}
           onActiveBlockChange={onActiveBlockChange}
+          onOpenComments={onOpenComments}
           onSaveStateChange={(state, msg) => {
             if (state === 'error' && msg) setErrorBanner(msg);
           }}

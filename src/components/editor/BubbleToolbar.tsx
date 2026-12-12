@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
-import { Bold, ChevronDown, Code, Italic, Link as LinkIcon, Palette, Strikethrough, Underline } from 'lucide-react';
+import { AtSign, Bold, ChevronDown, Code, Italic, Link as LinkIcon, MessageCircle, Palette, Strikethrough, Underline } from 'lucide-react';
 import { ANNOTATION_COLORS, convertBlockAt } from '@/lib/editor/extensions';
 import { SLASH_ITEMS } from '@/lib/editor/slashItems';
 import { NODE } from '@/lib/editor/blockDoc';
@@ -31,7 +31,13 @@ function shouldShowBubble({ editor: e, state }: { editor: Editor; state: Editor[
   return $from.parent.isTextblock && $from.parent.type.name !== NODE.code && $to.parent.isTextblock;
 }
 
-export function BubbleToolbar({ editor }: { editor: Editor }) {
+export interface BubbleToolbarProps {
+  editor: Editor;
+  onComment?: () => void;
+  onMention?: () => void;
+}
+
+export function BubbleToolbar({ editor, onComment, onMention }: BubbleToolbarProps) {
   const [panel, setPanel] = useState<Panel>('none');
   const [href, setHref] = useState('');
 
@@ -166,6 +172,28 @@ export function BubbleToolbar({ editor }: { editor: Editor }) {
             >
               <Palette className="size-4" style={s.color !== 'default' ? { color: `var(--color-text-${s.color.replace('_background', '')})` } : undefined} />
             </button>
+            {onComment && (
+              <button
+                type="button"
+                aria-label="Comment"
+                title="Comment"
+                className={btn(false)}
+                onClick={() => run(onComment)}
+              >
+                <MessageCircle className="size-4" />
+              </button>
+            )}
+            {onMention && (
+              <button
+                type="button"
+                aria-label="Mention"
+                title="Mention"
+                className={btn(false)}
+                onClick={() => run(onMention)}
+              >
+                <AtSign className="size-4" />
+              </button>
+            )}
           </>
         )}
 

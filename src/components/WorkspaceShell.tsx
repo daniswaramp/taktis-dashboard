@@ -6,16 +6,27 @@ import { getBrowserClient } from '@/lib/supabase-browser';
 import { getAncestorIds } from '@/lib/page-tree';
 import { TaktisLogo } from './ui/TaktisLogo';
 import { useToast } from './ui/Toast';
-import type { ActivityLogEntry, Block, FileRecord, Page, ReminderContent } from '@/lib/types';
+import type {
+  ActivityLogEntry,
+  BacklinkItem,
+  Block,
+  FileRecord,
+  Page,
+  PageComment,
+  ReminderContent,
+  WorkspaceTask,
+} from '@/lib/types';
 import { NotionImportModal } from './NotionImportModal';
 import { PageEditor } from './PageEditor';
 import { isIconImageUrl } from './PageIconPicker';
 import { TrashBanner } from './TrashBanner';
+import { CommentsDrawer } from './shell/CommentsDrawer';
 import { HomeView } from './shell/HomeView';
 import { InboxPanel, type ReminderItem } from './shell/InboxPanel';
 import { SearchDialog } from './shell/SearchDialog';
 import { SettingsModal } from './shell/SettingsModal';
 import { Sidebar } from './shell/Sidebar';
+import { TasksView } from './shell/TasksView';
 import { TopBar } from './shell/TopBar';
 import { useExpandedKeys, useRecentPages, useSidebarLayout } from './shell/hooks';
 
@@ -94,6 +105,8 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [activeView, setActiveView] = useState<'home' | 'tasks' | 'page'>('home');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notionImportOpen, setNotionImportOpen] = useState(false);
 
@@ -101,6 +114,10 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
   const [showCompletedReminders, setShowCompletedReminders] = useState(false);
   const [allFiles, setAllFiles] = useState<FileRecord[]>([]);
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
+  const [tasks, setTasks] = useState<WorkspaceTask[]>([]);
+  const [members, setMembers] = useState<string[]>([userEmail]);
+  const [comments, setComments] = useState<PageComment[]>([]);
+  const [backlinks, setBacklinks] = useState<BacklinkItem[]>([]);
 
   const [shellError, setShellError] = useState<string | null>(null);
   const reportError = useCallback((message: string) => setShellError(message), []);
@@ -188,6 +205,56 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     [showCompletedReminders]
   );
 
+  const loadTasks = useCallback(async () => {
+    try {
+      const res = await fetch('/api/v1/tasks');
+      if (!res.ok) return;
+      const data = (await res.json()) as { tasks: WorkspaceTask[] };
+      setTasks(data.tasks ?? []);
+    } catch {
+      // Non-fatal while schema migrates.
+    }
+  }, []);
+
+  const loadMembers = useCallback(async () => {
+    try {
+      const res = await fetch('/api/v1/members');
+      if (!res.ok) return;
+      const data = (await res.json()) as { members: string[] };
+      if (Array.isArray(data.members) && data.members.length > 0) {
+        setMembers(data.members);
+      }
+    } catch {
+      // Non-fatal fallback to current user.
+    }
+  }, []);
+
+  const loadComments = useCallback(async (pageId: string) => {
+    try {
+      const res = await fetch(`/api/v1/pages/${pageId}/comments`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { comments: PageComment[] };
+      if (activePageIdRef.current === pageId) {
+        setComments(data.comments ?? []);
+      }
+    } catch {
+      // Non-fatal.
+    }
+  }, []);
+
+  const loadBacklinks = useCallback(async (pageId: string) => {
+    try {
+      const res = await fetch(`/api/v1/pages/${pageId}/backlinks`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { backlinks: BacklinkItem[] };
+      if (activePageIdRef.current === pageId) {
+        setBacklinks(data.backlinks ?? []);
+      }
+    } catch {
+      // Non-fatal.
+    }
+  }, []);
+
   const loadAllFiles = useCallback(async () => {
     const res = await fetch('/api/v1/files');
     if (!res.ok) return;
@@ -252,6 +319,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
       });
 
       setActivePageFiles(data.files);
+      void Promise.all([loadComments(pageId), loadBacklinks(pageId)]);
       return true;
     } catch (err) {
       if (!silent) {
@@ -261,14 +329,18 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     } finally {
       if (!silent) setLoadingPage(false);
     }
-  }, []);
+  }, [loadComments, loadBacklinks]);
 
   /** Shows the Home dashboard (no page open). */
   const goHome = useCallback(() => {
+    setActiveView('home');
     setActivePageId(null);
     setActivePage(null);
     setActiveBlocks([]);
     setActivePageFiles([]);
+    setComments([]);
+    setBacklinks([]);
+    setCommentsOpen(false);
     setInboxOpen(false);
     layout.setMobileOpen(false);
     dirtyBlockIdsRef.current.clear();
@@ -277,11 +349,29 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layout.setMobileOpen]);
 
+  /** Shows the global Kanban & Calendar Tasks view (independent of any page). */
+  const openTasks = useCallback(() => {
+    setActiveView('tasks');
+    setActivePageId(null);
+    setActivePage(null);
+    setActiveBlocks([]);
+    setActivePageFiles([]);
+    setComments([]);
+    setBacklinks([]);
+    setCommentsOpen(false);
+    setInboxOpen(false);
+    layout.setMobileOpen(false);
+    void loadTasks();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layout.setMobileOpen, loadTasks]);
+
   const selectPage = useCallback(
     (pageId: string) => {
+      setActiveView('page');
       setActivePageId(pageId);
       setInboxOpen(false);
       setSearchOpen(false);
+      setCommentsOpen(false);
       layout.setMobileOpen(false);
       remember(pageId);
       dirtyBlockIdsRef.current.clear();
@@ -309,6 +399,8 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           loadPages(),
           loadReminders(false),
           loadAllFiles(),
+          loadTasks(),
+          loadMembers(),
         ]);
         if (!active) return;
 
@@ -318,6 +410,7 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         const candidate =
           linked ?? (last && loadedPages.some((p) => p.id === last && !p.archived) ? last : null);
         if (candidate) {
+          setActiveView('page');
           setActivePageId(candidate);
           activePageIdRef.current = candidate;
           remember(candidate);
@@ -779,6 +872,154 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
     setInboxOpen((prev) => !prev);
   };
 
+  const handleCreateTask = async (input: Partial<WorkspaceTask> & { title: string }) => {
+    const res = await fetch('/api/v1/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error((err as { error?: string }).error || 'Failed to create task');
+    }
+    const data = (await res.json()) as { task: WorkspaceTask };
+    setTasks((prev) => [...prev, data.task]);
+    return data.task;
+  };
+
+  const handleUpdateTask = async (taskId: string, patch: Partial<WorkspaceTask>) => {
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, ...patch } : t)));
+    const res = await fetch(`/api/v1/tasks/${taskId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      await loadTasks();
+      const err = await res.json().catch(() => ({}));
+      throw new Error((err as { error?: string }).error || 'Failed to update task');
+    }
+    const data = (await res.json()) as { task: WorkspaceTask };
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? data.task : t)));
+    return data.task;
+  };
+
+  const handleDeleteTask = async (taskId: string) => {
+    const res = await fetch(`/api/v1/tasks/${taskId}`, { method: 'DELETE' });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error((err as { error?: string }).error || 'Failed to delete task');
+    }
+    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+  };
+
+  const handleCreateComment = async (body: string) => {
+    if (!activePageId) return;
+    const res = await fetch(`/api/v1/pages/${activePageId}/comments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body }),
+    });
+    if (!res.ok) throw new Error('Failed to post comment');
+    const data = (await res.json()) as { comment: PageComment };
+    setComments((prev) => [...prev, data.comment]);
+  };
+
+  const handleResolveComment = async (commentId: string, resolved: boolean) => {
+    const res = await fetch(`/api/v1/comments/${commentId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ resolved }),
+    });
+    if (!res.ok) throw new Error('Failed to update comment');
+    const data = (await res.json()) as { comment: PageComment };
+    setComments((prev) => prev.map((c) => (c.id === commentId ? data.comment : c)));
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    const res = await fetch(`/api/v1/comments/${commentId}`, { method: 'DELETE' });
+    if (!res.ok) throw new Error('Failed to delete comment');
+    setComments((prev) => prev.filter((c) => c.id !== commentId));
+  };
+
+  const handleDuplicatePage = async (pageId: string) => {
+    try {
+      const res = await fetch(`/api/v1/pages/${pageId}/duplicate`, { method: 'POST' });
+      if (!res.ok) throw new Error('Failed to duplicate page');
+      const data = (await res.json()) as { page: Page };
+      await loadPages();
+      selectPage(data.page.id);
+      toast({ message: 'Page duplicated' });
+    } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to duplicate page');
+    }
+  };
+
+  const handleMovePage = async (pageId: string, newParentId: string | null) => {
+    try {
+      const res = await fetch(`/api/v1/pages/${pageId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ parent_id: newParentId }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error((err as { error?: string }).error || 'Failed to move page');
+      }
+      await loadPages();
+      if (activePageId === pageId) void loadPageDetail(pageId, true);
+      toast({ message: 'Page moved' });
+    } catch (err) {
+      setShellError(err instanceof Error ? err.message : 'Failed to move page');
+    }
+  };
+
+  const handleExportPage = (pageId: string) => {
+    const target = pagesById.get(pageId) ?? activePage;
+    if (!target) return;
+    const lines: string[] = [`# ${target.title || 'Untitled'}`, ''];
+    for (const b of activeBlocks) {
+      const text = typeof b.content?.text === 'string' ? b.content.text : typeof b.content?.title === 'string' ? b.content.title : '';
+      if (b.type === 'heading_1') lines.push(`# ${text}`);
+      else if (b.type === 'heading_2') lines.push(`## ${text}`);
+      else if (b.type === 'heading_3') lines.push(`### ${text}`);
+      else if (b.type === 'bullet_list') lines.push(`- ${text}`);
+      else if (b.type === 'numbered_list') lines.push(`1. ${text}`);
+      else if (b.type === 'todo') lines.push(`- [${b.content?.checked ? 'x' : ' '}] ${text}`);
+      else if (b.type === 'quote') lines.push(`> ${text}`);
+      else if (b.type === 'code') lines.push(`\`\`\`${b.content?.language ?? ''}\n${text}\n\`\`\``);
+      else if (b.type === 'divider') lines.push('---');
+      else if (text) lines.push(text);
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(target.title || 'untitled').replace(/[^a-z0-9-_ ]/gi, '_')}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const openTasksCount = useMemo(
+    () => tasks.filter((t) => t.status !== 'done').length,
+    [tasks]
+  );
+
+  const openCommentsCount = useMemo(
+    () => comments.filter((c) => !c.resolved_at).length,
+    [comments]
+  );
+
+  const pageWordCount = useMemo(() => {
+    const parts: string[] = [activePage?.title ?? ''];
+    for (const b of activeBlocks) {
+      if (typeof b.content?.text === 'string') parts.push(b.content.text);
+      if (typeof b.content?.title === 'string') parts.push(b.content.title);
+    }
+    const text = parts.join(' ').trim();
+    return text ? text.split(/\s+/).length : 0;
+  }, [activePage?.title, activeBlocks]);
+
   return (
     <div className="n-surface flex h-screen overflow-hidden">
       <Sidebar
@@ -787,13 +1028,16 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         loading={loadingInitial}
         pages={pages}
         activePageId={activePageId}
-        homeActive={activePageId === null}
+        homeActive={activeView === 'home'}
+        tasksActive={activeView === 'tasks'}
+        openTasksCount={openTasksCount}
         inboxOpen={inboxOpen}
         inboxCount={incompleteReminderCount}
         expanded={expanded}
         onToggleExpanded={toggleExpanded}
         onOpenSearch={openSearch}
         onOpenHome={goHome}
+        onOpenTasks={openTasks}
         onToggleInbox={toggleInbox}
         onOpenSettings={openSettings}
         onImportFromNotion={() => setNotionImportOpen(true)}
@@ -857,6 +1101,13 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           onAddSubpage={(id) => void handleCreatePage({ parentId: id })}
           onImportFromNotion={() => setNotionImportOpen(true)}
           onTrashPage={(id) => void handleDeletePage(id)}
+          onDuplicatePage={(id) => void handleDuplicatePage(id)}
+          onMovePage={(id, parentId) => void handleMovePage(id, parentId)}
+          onExportPage={handleExportPage}
+          onToggleComments={() => setCommentsOpen((v) => !v)}
+          openCommentsCount={openCommentsCount}
+          wordCount={activePage ? pageWordCount : undefined}
+          sectionLabel={activeView === 'tasks' ? 'Tasks' : undefined}
           onUpdatePageSettings={(id, settings) => {
             setPages((prev) => prev.map((p) => (p.id === id ? { ...p, page_settings: settings } : p)));
             setActivePage((prev) => (prev && prev.id === id ? { ...prev, page_settings: settings } : prev));
@@ -887,7 +1138,17 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
         <main className="n-surface min-h-0 flex-1 overflow-y-auto">
           {loadingInitial || loadingPage ? (
             <div className="n-muted flex h-full items-center justify-center text-sm">Loading…</div>
-          ) : activePageId === null ? (
+          ) : activeView === 'tasks' ? (
+            <TasksView
+              tasks={tasks}
+              pages={pages}
+              members={members}
+              onCreateTask={handleCreateTask}
+              onUpdateTask={handleUpdateTask}
+              onDeleteTask={handleDeleteTask}
+              onOpenPage={selectPage}
+            />
+          ) : activeView === 'home' || activePageId === null ? (
             <HomeView
               pages={pages}
               recentIds={recentIds}
@@ -914,6 +1175,9 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
                 files={activePageFiles}
                 allPages={pages}
                 templates={templates}
+                backlinks={backlinks}
+                members={members}
+                onOpenComments={() => setCommentsOpen(true)}
                 onPageMetaUpdated={(updated) => {
                   setActivePage(updated);
                   setPages((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
@@ -999,6 +1263,18 @@ export function WorkspaceShell({ userEmail }: { userEmail: string }) {
           }
         }}
       />
+
+      {activePage && (
+        <CommentsDrawer
+          open={commentsOpen}
+          pageTitle={activePage.title || 'Untitled'}
+          comments={comments}
+          onClose={() => setCommentsOpen(false)}
+          onCreateComment={handleCreateComment}
+          onResolveComment={handleResolveComment}
+          onDeleteComment={handleDeleteComment}
+        />
+      )}
     </div>
   );
 }

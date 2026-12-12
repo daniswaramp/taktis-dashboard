@@ -39,7 +39,7 @@ export function PageIcon({
 }: {
   icon?: string | null;
   isDatabase?: boolean;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 }) {
   const [imgError, setImgError] = useState(false);
 
@@ -54,7 +54,9 @@ export function PageIcon({
       ? 'h-4 w-4'
       : size === 'md'
       ? 'h-5 w-5'
-      : 'h-7 w-7';
+      : size === 'lg'
+      ? 'h-7 w-7'
+      : 'h-14 w-14';
 
   const textCls =
     size === 'xs'
@@ -63,7 +65,9 @@ export function PageIcon({
       ? 'text-sm'
       : size === 'md'
       ? 'text-base'
-      : 'text-2xl';
+      : size === 'lg'
+      ? 'text-2xl'
+      : 'text-[54px]';
 
   if (icon && isIconImageUrl(icon) && !imgError) {
     return (
@@ -97,7 +101,7 @@ export function PageIconPicker({
   icon: string | null | undefined;
   isDatabase?: boolean;
   onChange: (nextIcon: string | null) => void;
-  size?: 'sm' | 'lg';
+  size?: 'sm' | 'lg' | 'xl';
   title?: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -147,12 +151,14 @@ export function PageIconPicker({
         title={title}
         aria-label={title}
         className={
-          size === 'lg'
+          size === 'xl'
+            ? 'btn-press flex h-[78px] w-[78px] items-center justify-center rounded-xl transition-transform hover:scale-[1.03]'
+            : size === 'lg'
             ? 'btn-press n-border n-hover flex h-11 w-11 items-center justify-center rounded-lg border bg-sidebar/70 transition-colors'
             : 'btn-press n-border n-hover flex h-7 w-7 items-center justify-center rounded-[5px] border bg-surface/80'
         }
       >
-        <PageIcon icon={icon} isDatabase={isDatabase} size={size === 'lg' ? 'lg' : 'sm'} />
+        <PageIcon icon={icon} isDatabase={isDatabase} size={size} />
       </button>
 
       {open && (

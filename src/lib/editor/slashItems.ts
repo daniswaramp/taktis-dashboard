@@ -19,6 +19,7 @@ export const SLASH_ITEMS: SlashItem[] = [
   { id: 'h2', label: 'Heading 2', description: 'Medium section heading', shortcut: '##', keywords: ['h2', 'heading', 'subtitle'], kind: { node: NODE.heading, attrs: { level: 2 } } },
   { id: 'h3', label: 'Heading 3', description: 'Small section heading', shortcut: '###', keywords: ['h3', 'heading'], kind: { node: NODE.heading, attrs: { level: 3 } } },
   { id: 'todo', label: 'To-do list', description: 'Track tasks with a checklist', shortcut: '[]', keywords: ['todo', 'task', 'checkbox', 'check', 'checklist'], kind: { node: NODE.todo, attrs: { checked: false } } },
+  { id: 'table', label: 'Table', description: 'Simple table on the page', group: 'Basic blocks', keywords: ['table', 'grid', 'rows', 'columns'], kind: { node: NODE.atom, attrs: { blockType: 'table', content: { rows: [['Name', 'Status', 'Notes'], ['', '', '']], has_header: true } } } },
   { id: 'bullet', label: 'Bulleted list', description: 'Create a simple bulleted list', shortcut: '-', keywords: ['bullet', 'list', 'ul', 'unordered'], kind: { node: NODE.bullet } },
   { id: 'numbered', label: 'Numbered list', description: 'Create a list with numbering', shortcut: '1.', keywords: ['numbered', 'list', 'ol', 'ordered'], kind: { node: NODE.numbered } },
   { id: 'toggle', label: 'Toggle list', description: 'Collapsible section', keywords: ['toggle', 'collapse', 'accordion', 'details'], kind: { node: NODE.toggle, attrs: { open: false, body: '' } } },

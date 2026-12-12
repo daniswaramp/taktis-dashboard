@@ -6,11 +6,19 @@ export interface CoverPreset {
   background: string;
 }
 
+const TAKTIS_NAVY_WAVE_SVG = encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 270" preserveAspectRatio="none">' +
+    '<path d="M0 200 C 300 120, 520 260, 820 170 S 1200 150, 1200 150 V270 H0Z" fill="rgba(255,255,255,0.07)"/>' +
+    '<path d="M0 240 C 260 190, 600 280, 900 220 S 1200 210, 1200 210 V270 H0Z" fill="rgba(255,255,255,0.06)"/>' +
+    '<circle cx="1020" cy="70" r="120" fill="rgba(255,255,255,0.05)"/>' +
+    '</svg>',
+);
+
 export const COVER_PRESETS: CoverPreset[] = [
   {
     id: 'preset:taktis-navy',
     label: 'Taktis Navy',
-    background: 'linear-gradient(135deg, #071b2e 0%, #0c2c49 48%, #1d5b8c 100%)',
+    background: `url("data:image/svg+xml,${TAKTIS_NAVY_WAVE_SVG}"), linear-gradient(135deg, #0C2C49 0%, #1C737F 100%)`,
   },
   {
     id: 'preset:ocean-wave',
@@ -54,7 +62,11 @@ export const DEFAULT_COVER_URL = COVER_PRESETS[0].id;
 export function resolveCoverStyle(coverUrl: string, position = 50): CSSProperties {
   const preset = COVER_PRESETS.find((p) => p.id === coverUrl);
   if (preset) {
-    return { backgroundImage: preset.background };
+    return {
+      backgroundImage: preset.background,
+      backgroundSize: '100% 100%',
+      backgroundPosition: 'center',
+    };
   }
   return {
     backgroundImage: `url("${coverUrl.replace(/"/g, '%22')}")`,

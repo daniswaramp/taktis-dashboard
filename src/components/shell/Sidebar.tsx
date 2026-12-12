@@ -5,6 +5,7 @@ import {
   CheckSquare,
   Home,
   Inbox,
+  Kanban,
   LayoutTemplate,
   PanelLeftClose,
   Plus,
@@ -28,6 +29,8 @@ export interface SidebarProps {
   pages: Page[];
   activePageId: string | null;
   homeActive: boolean;
+  tasksActive?: boolean;
+  openTasksCount?: number;
   inboxOpen: boolean;
   /** Open reminders shown as the Inbox badge. */
   inboxCount: number;
@@ -35,6 +38,7 @@ export interface SidebarProps {
   onToggleExpanded: (key: string) => void;
   onOpenSearch: () => void;
   onOpenHome: () => void;
+  onOpenTasks?: () => void;
   onToggleInbox: () => void;
   onOpenSettings: () => void;
   onImportFromNotion: () => void;
@@ -333,6 +337,14 @@ export function Sidebar(props: SidebarProps) {
             onClick={props.onOpenSearch}
           />
           <NavItem icon={<Home className="h-4 w-4" />} label="Home" active={props.homeActive} current={props.homeActive} onClick={props.onOpenHome} />
+          <NavItem
+            icon={<Kanban className="h-4 w-4" />}
+            label="Tasks"
+            active={Boolean(props.tasksActive)}
+            current={Boolean(props.tasksActive)}
+            badge={props.openTasksCount}
+            onClick={() => props.onOpenTasks?.()}
+          />
           <NavItem
             icon={<Inbox className="h-4 w-4" />}
             label="Inbox"

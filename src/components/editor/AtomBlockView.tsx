@@ -2,8 +2,8 @@
 
 import { createContext, useContext } from 'react';
 import { NodeViewWrapper, type ReactNodeViewProps } from '@tiptap/react';
-import { Bell, Database, FileText, Puzzle } from 'lucide-react';
-import type { FileRecord, KanbanContent, Page, ReminderContent } from '@/lib/types';
+import { Bell, Database, FileText, Plus, Puzzle, X } from 'lucide-react';
+import type { FileRecord, KanbanContent, Page, ReminderContent, TableContent } from '@/lib/types';
 import { DatabaseView } from '../DatabaseView';
 import { FileBlock } from '../FileBlock';
 import { KanbanBlock } from '../KanbanBlock';
@@ -59,6 +59,149 @@ export function AtomBlockView({ node, selected, updateAttributes }: ReactNodeVie
   let inner: React.ReactNode;
 
   switch (type) {
+    case 'table': {
+      const table = content as unknown as TableContent;
+      const rawRows = Array.isArray(table.rows)
+        ? table.rows
+        : [
+            ['Name', 'Status', 'Notes'],
+            ['', '', ''],
+          ];
+      const baseRows: string[][] =
+        rawRows.length > 0
+          ? rawRows.map((row) =>
+              Array.isArray(row) ? row.map((cell) => (typeof cell === 'string' ? cell : String(cell ?? ''))) : [''],
+            )
+          : [['', '']];
+      const colCount = Math.max(1, ...baseRows.map((r) => r.length));
+      const rows = baseRows.map((r) => (r.length < colCount ? [...r, ...Array<string>(colCount - r.length).fill('')] : r));
+      const hasHeader = table.has_header !== false;
+
+      const updateTable = (nextRows: string[][], nextHasHeader = hasHeader) => {
+        setContent({ ...content, rows: nextRows, has_header: nextHasHeader });
+      };
+
+      const updateCell = (rowIdx: number, colIdx: number, value: string) => {
+        const nextRows = rows.map((r, rIdx) => (rIdx === rowIdx ? r.map((c, cIdx) => (cIdx === colIdx ? value : c)) : r));
+        updateTable(nextRows);
+      };
+
+      const addRow = () => {
+        updateTable([...rows, Array<string>(colCount).fill('')]);
+      };
+
+      const removeRow = (rowIdx: number) => {
+        if (rows.length <= 1) return;
+        updateTable(rows.filter((_, idx) => idx !== rowIdx));
+      };
+
+      const addColumn = () => {
+        updateTable(rows.map((r) => [...r, '']));
+      };
+
+      const removeColumn = (colIdx: number) => {
+        if (colCount <= 1) return;
+        updateTable(rows.map((r) => r.filter((_, idx) => idx !== colIdx)));
+      };
+
+      inner = (
+        <div className="overflow-hidden rounded-md border border-line bg-surface">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <tbody>
+                {rows.map((row, rowIdx) => {
+                  const isHeader = hasHeader && rowIdx === 0;
+                  return (
+                    <tr
+                      key={rowIdx}
+                      className={`group/row border-b border-line last:border-b-0 ${
+                        isHeader ? 'bg-sidebar font-medium' : 'bg-surface'
+                      }`}
+                    >
+                      {row.map((cell, colIdx) => (
+                        <td
+                          key={colIdx}
+                          className="group/cell relative min-w-[120px] border-r border-line p-0 last:border-r-0"
+                        >
+                          <input
+                            type="text"
+                            value={cell}
+                            disabled={ctx.readOnly}
+                            aria-label={`Row ${rowIdx + 1} Column ${colIdx + 1}`}
+                            placeholder={isHeader ? `Column ${colIdx + 1}` : ''}
+                            onChange={(e) => updateCell(rowIdx, colIdx, e.target.value)}
+                            className={`h-[34px] w-full bg-transparent px-2.5 text-sm text-fg outline-none placeholder:text-fg-tertiary focus:bg-hover ${
+                              isHeader ? 'font-medium' : ''
+                            }`}
+                          />
+                          {!ctx.readOnly && rowIdx === 0 && colCount > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeColumn(colIdx)}
+                              aria-label={`Remove column ${colIdx + 1}`}
+                              title="Remove column"
+                              className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-fg-tertiary opacity-0 transition-opacity hover:bg-danger-subtle hover:text-danger-fg group-hover/cell:opacity-100 focus:opacity-100"
+                            >
+                              <X className="size-3" aria-hidden />
+                            </button>
+                          )}
+                        </td>
+                      ))}
+                      {!ctx.readOnly && (
+                        <td className="w-7 border-l border-line p-0 text-center">
+                          <button
+                            type="button"
+                            disabled={rows.length <= 1}
+                            onClick={() => removeRow(rowIdx)}
+                            aria-label={`Remove row ${rowIdx + 1}`}
+                            title="Remove row"
+                            className="inline-flex size-6 items-center justify-center rounded text-fg-tertiary opacity-0 transition-opacity hover:bg-danger-subtle hover:text-danger-fg group-hover/row:opacity-100 focus:opacity-100 disabled:pointer-events-none disabled:opacity-0"
+                          >
+                            <X className="size-3" aria-hidden />
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {!ctx.readOnly && (
+            <div className="flex items-center gap-1 border-t border-line bg-sidebar/60 px-2 py-1 text-xs text-fg-secondary">
+              <button
+                type="button"
+                onClick={addRow}
+                className="flex items-center gap-1 rounded px-2 py-1 hover:bg-hover hover:text-fg"
+              >
+                <Plus className="size-3" aria-hidden />
+                Row
+              </button>
+              <button
+                type="button"
+                onClick={addColumn}
+                className="flex items-center gap-1 rounded px-2 py-1 hover:bg-hover hover:text-fg"
+              >
+                <Plus className="size-3" aria-hidden />
+                Column
+              </button>
+              <button
+                type="button"
+                onClick={() => updateTable(rows, !hasHeader)}
+                aria-pressed={hasHeader}
+                className={`ml-auto rounded px-2 py-1 transition-colors ${
+                  hasHeader ? 'bg-active text-fg' : 'text-fg-secondary hover:bg-hover hover:text-fg'
+                }`}
+              >
+                Header row
+              </button>
+            </div>
+          )}
+        </div>
+      );
+      break;
+    }
+
     case 'kanban': {
       inner = (
         <KanbanBlock

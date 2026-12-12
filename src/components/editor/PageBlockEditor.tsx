@@ -20,12 +20,53 @@ import type { Block, FileRecord, Page } from '@/lib/types';
 import { AtomBlockView, EditorEmbedContext } from './AtomBlockView';
 import { BubbleToolbar } from './BubbleToolbar';
 import { DragHandleGutter } from './DragHandleGutter';
+import { MentionMenu } from './MentionMenu';
+import {
+  buildMentionItems,
+  MentionCommand,
+  runMentionItem,
+  type MentionController,
+  type MentionItem,
+} from './mentionExtension';
 import { SlashMenu } from './SlashMenu';
 import { runSlashItem, SlashCommand, type SlashController } from './slashExtension';
 
-interface SlashState {
-  props: SuggestionProps<SlashItem, SlashItem>;
+interface SuggestionState<T> {
+  props: SuggestionProps<T, T>;
   index: number;
+}
+
+function createSuggestionController<T>(
+  stateRef: React.RefObject<SuggestionState<T> | null>,
+  setState: (next: SuggestionState<T> | null) => void,
+) {
+  return {
+    start: (props: SuggestionProps<T, T>) => setState({ props, index: 0 }),
+    update: (props: SuggestionProps<T, T>) => {
+      const prev = stateRef.current;
+      setState({ props, index: Math.min(prev?.index ?? 0, Math.max(0, props.items.length - 1)) });
+    },
+    exit: () => setState(null),
+    keyDown: ({ event }: { event: KeyboardEvent }) => {
+      const cur = stateRef.current;
+      if (!cur) return false;
+      const n = cur.props.items.length;
+      if (event.key === 'ArrowDown') {
+        if (n) setState({ ...cur, index: (cur.index + 1) % n });
+        return true;
+      }
+      if (event.key === 'ArrowUp') {
+        if (n) setState({ ...cur, index: (cur.index - 1 + n) % n });
+        return true;
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        const item = cur.props.items[cur.index];
+        if (item) cur.props.command(item);
+        return true;
+      }
+      return false;
+    },
+  };
 }
 
 const AtomWithView = AtomBlock.extend({
@@ -105,6 +146,7 @@ export interface PageBlockEditorProps {
   blocks: Block[];
   files: FileRecord[];
   allPages: Page[];
+  members?: string[];
   onBlocksUpdated: (blocks: Block[]) => void;
   onFilesUpdated: (files: FileRecord[]) => void;
   onSelectPage: (pageId: string) => void;
@@ -112,6 +154,7 @@ export interface PageBlockEditorProps {
   onPagesRefresh: () => void;
   onActiveBlockChange?: (blockId: string | null) => void;
   onSaveStateChange?: (state: 'idle' | 'saving' | 'error', message?: string) => void;
+  onOpenComments?: (blockId: string | null) => void;
 }
 
 export function PageBlockEditor({
@@ -120,6 +163,7 @@ export function PageBlockEditor({
   blocks,
   files,
   allPages,
+  members = [],
   onBlocksUpdated,
   onFilesUpdated,
   onSelectPage,
@@ -127,6 +171,7 @@ export function PageBlockEditor({
   onPagesRefresh,
   onActiveBlockChange,
   onSaveStateChange,
+  onOpenComments,
 }: PageBlockEditorProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const baselineRef = useRef<Block[]>(blocks);
@@ -135,52 +180,50 @@ export function PageBlockEditor({
   const queuedSaveRef = useRef(false);
   const mountedPageIdRef = useRef(pageId);
   mountedPageIdRef.current = pageId;
+  const membersRef = useRef<string[]>(members);
+  membersRef.current = members;
+  const allPagesRef = useRef<Page[]>(allPages);
+  allPagesRef.current = allPages;
 
-  const [slash, setSlash] = useState<SlashState | null>(null);
-  const slashRef = useRef<SlashState | null>(null);
-  const setSlashState = useCallback((next: SlashState | null) => {
+  const [slash, setSlash] = useState<SuggestionState<SlashItem> | null>(null);
+  const slashRef = useRef<SuggestionState<SlashItem> | null>(null);
+  const setSlashState = useCallback((next: SuggestionState<SlashItem> | null) => {
     slashRef.current = next;
     setSlash(next);
   }, []);
 
+  const [mention, setMention] = useState<SuggestionState<MentionItem> | null>(null);
+  const mentionRef = useRef<SuggestionState<MentionItem> | null>(null);
+  const setMentionState = useCallback((next: SuggestionState<MentionItem> | null) => {
+    mentionRef.current = next;
+    setMention(next);
+  }, []);
+
   const controller = useMemo<SlashController>(
-    () => ({
-      start: (props) => setSlashState({ props, index: 0 }),
-      update: (props) => {
-        const prev = slashRef.current;
-        setSlashState({ props, index: Math.min(prev?.index ?? 0, Math.max(0, props.items.length - 1)) });
-      },
-      exit: () => setSlashState(null),
-      keyDown: ({ event }) => {
-        const cur = slashRef.current;
-        if (!cur) return false;
-        const n = cur.props.items.length;
-        if (event.key === 'ArrowDown') {
-          if (n) setSlashState({ ...cur, index: (cur.index + 1) % n });
-          return true;
-        }
-        if (event.key === 'ArrowUp') {
-          if (n) setSlashState({ ...cur, index: (cur.index - 1 + n) % n });
-          return true;
-        }
-        if (event.key === 'Enter' || event.key === 'Tab') {
-          const item = cur.props.items[cur.index];
-          if (item) cur.props.command(item);
-          return true;
-        }
-        return false;
-      },
-    }),
+    () => createSuggestionController(slashRef, setSlashState),
     [setSlashState]
+  );
+
+  const mentionController = useMemo<MentionController>(
+    () => createSuggestionController(mentionRef, setMentionState),
+    [setMentionState]
   );
 
   const extensions = useMemo(
     () =>
       createEditorExtensions({
         placeholder: !readOnly,
-        extra: readOnly ? [] : [SlashCommand.configure({ controller })],
+        extra: readOnly
+          ? []
+          : [
+              SlashCommand.configure({ controller }),
+              MentionCommand.configure({
+                controller: mentionController,
+                getItems: (query) => buildMentionItems(membersRef.current, allPagesRef.current, query),
+              }),
+            ],
       }).map((e) => (e.name === 'atomBlock' ? AtomWithView : e)),
-    [controller, readOnly]
+    [controller, mentionController, readOnly]
   );
 
   const initialDoc = useMemo<PMDoc>(() => blocksToDoc(blocks), [pageId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -426,7 +469,22 @@ export function PageBlockEditor({
         <EditorContent editor={editor} />
         {editor && !readOnly && (
           <>
-            <BubbleToolbar editor={editor} />
+            <BubbleToolbar
+              editor={editor}
+              onComment={
+                onOpenComments
+                  ? () => {
+                      const { $from } = editor.state.selection;
+                      const blockId = $from.depth >= 1 ? ($from.node(1).attrs.blockId as string | null) : null;
+                      onOpenComments(blockId);
+                    }
+                  : undefined
+              }
+              onMention={() => {
+                const end = editor.state.selection.to;
+                editor.chain().focus().setTextSelection(end).insertContent('@').run();
+              }}
+            />
             <DragHandleGutter editor={editor} containerRef={containerRef} readOnly={readOnly} />
           </>
         )}
@@ -437,6 +495,15 @@ export function PageBlockEditor({
             rect={slash.props.clientRect?.() ?? null}
             onHover={(i) => setSlashState({ ...slash, index: i })}
             onPick={(item) => runSlashItem(slash.props.editor, slash.props.range, item)}
+          />
+        )}
+        {mention && !readOnly && (
+          <MentionMenu
+            items={mention.props.items}
+            index={mention.index}
+            rect={mention.props.clientRect?.() ?? null}
+            onHover={(i) => setMentionState({ ...mention, index: i })}
+            onPick={(item) => runMentionItem(mention.props.editor, mention.props.range, item)}
           />
         )}
       </div>

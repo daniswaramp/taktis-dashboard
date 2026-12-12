@@ -2,12 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
   Clock,
+  Copy,
   Download,
   FilePlus,
   Home,
   Link2,
   Menu,
+  MessageSquare,
   MoreHorizontal,
   PanelLeft,
   Search,
@@ -52,6 +55,13 @@ export interface TopBarProps {
   onImportFromNotion: () => void;
   onTrashPage: (pageId: string) => void;
   onUpdatePageSettings?: (pageId: string, settings: PageSettings) => void;
+  onDuplicatePage?: (pageId: string) => void;
+  onMovePage?: (pageId: string, newParentId: string | null) => void;
+  onExportPage?: (pageId: string) => void;
+  onToggleComments?: () => void;
+  openCommentsCount?: number;
+  wordCount?: number;
+  sectionLabel?: string;
   activityLoader?: ActivityLoader;
 }
 
@@ -97,6 +107,7 @@ export function TopBar(props: TopBarProps) {
   const [now, setNow] = useState(() => new Date());
   const [activityOpen, setActivityOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [moveOpen, setMoveOpen] = useState(false);
   const [crumbMenuOpen, setCrumbMenuOpen] = useState(false);
   const [fullWidth, setFullWidth] = useState(false);
   const activityBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -230,7 +241,7 @@ export function TopBar(props: TopBarProps) {
           ) : (
             <li className="flex items-center gap-1.5 px-1.5 py-0.5 text-fg" aria-current="page">
               <Home className="h-4 w-4 text-fg-secondary" aria-hidden="true" />
-              Home
+              {props.sectionLabel ?? 'Home'}
             </li>
           )}
         </ol>
@@ -262,6 +273,23 @@ export function TopBar(props: TopBarProps) {
 
         {page && (
           <>
+            {!trashed && (
+              <button
+                type="button"
+                aria-label="Comments"
+                title="Comments"
+                onClick={() => props.onToggleComments?.()}
+                className={`${ICON_BTN} relative`}
+              >
+                <MessageSquare className="h-[18px] w-[18px]" aria-hidden="true" />
+                {props.openCommentsCount ? (
+                  <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold leading-none text-on-accent">
+                    {props.openCommentsCount}
+                  </span>
+                ) : null}
+              </button>
+            )}
+
             <div className="relative">
               <button
                 ref={activityBtnRef}
@@ -320,46 +348,17 @@ export function TopBar(props: TopBarProps) {
               open={moreOpen}
               onClose={(rf) => {
                 setMoreOpen(false);
+                setMoveOpen(false);
                 if (rf) moreBtnRef.current?.focus();
               }}
               anchorRef={moreBtnRef}
               placement="bottom-end"
-              width={248}
+              width={264}
               label="Page menu"
             >
-              <MenuItem
-                icon={<Link2 className="h-4 w-4" />}
-                onSelect={() => {
-                  setMoreOpen(false);
-                  props.onCopyLink(page.id);
-                }}
-              >
-                Copy link
-              </MenuItem>
-              {!trashed && (
-                <MenuItem
-                  icon={<FilePlus className="h-4 w-4" />}
-                  onSelect={() => {
-                    setMoreOpen(false);
-                    props.onAddSubpage(page.id);
-                  }}
-                >
-                  Add a sub-page
-                </MenuItem>
-              )}
-              <MenuItem
-                icon={<Download className="h-4 w-4" />}
-                onSelect={() => {
-                  setMoreOpen(false);
-                  props.onImportFromNotion();
-                }}
-              >
-                Import from Notion
-              </MenuItem>
               {!trashed && (
                 <>
-                  <MenuSeparator />
-                  <div className="grid grid-cols-3 gap-1 px-2.5 py-1.5" role="group" aria-label="Font style">
+                  <div className="grid grid-cols-3 gap-1.5 px-2.5 py-1.5" role="group" aria-label="Font style">
                     {(
                       [
                         { id: 'default', label: 'Default', fontClass: 'font-sans' },
@@ -383,12 +382,108 @@ export function TopBar(props: TopBarProps) {
                             selected ? 'bg-active text-accent' : 'text-fg-secondary hover:bg-hover hover:text-fg'
                           }`}
                         >
-                          <span className={`text-[17px] font-semibold leading-tight ${opt.fontClass}`}>Ag</span>
+                          <span className={`text-[20px] font-semibold leading-tight ${opt.fontClass}`}>Ag</span>
                           <span className="mt-0.5 text-[11px]">{opt.label}</span>
                         </button>
                       );
                     })}
                   </div>
+                  <MenuSeparator />
+                </>
+              )}
+              <MenuItem
+                icon={<Link2 className="h-4 w-4" />}
+                trailing={<span className="text-[11px] text-fg-tertiary">⌘L</span>}
+                onSelect={() => {
+                  setMoreOpen(false);
+                  props.onCopyLink(page.id);
+                }}
+              >
+                Copy link
+              </MenuItem>
+              {!trashed && props.onDuplicatePage && (
+                <MenuItem
+                  icon={<Copy className="h-4 w-4" />}
+                  trailing={<span className="text-[11px] text-fg-tertiary">⌘D</span>}
+                  onSelect={() => {
+                    setMoreOpen(false);
+                    props.onDuplicatePage?.(page.id);
+                  }}
+                >
+                  Duplicate
+                </MenuItem>
+              )}
+              {!trashed && props.onMovePage && (
+                <MenuItem
+                  icon={<ArrowUpRight className="h-4 w-4" />}
+                  trailing={<span className="text-[11px] text-fg-tertiary">⌘⇧P</span>}
+                  onSelect={() => setMoveOpen((v) => !v)}
+                >
+                  Move to
+                </MenuItem>
+              )}
+              {moveOpen && !trashed && props.onMovePage && (
+                <div className="mx-2 my-1 max-h-40 overflow-y-auto rounded-md border border-line bg-sidebar p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      props.onMovePage?.(page.id, null);
+                      setMoveOpen(false);
+                      setMoreOpen(false);
+                    }}
+                    className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs hover:bg-hover ${
+                      page.parent_id === null ? 'font-semibold text-accent' : 'text-fg'
+                    }`}
+                  >
+                    <span>🏠</span>
+                    <span className="truncate">Top level (Private)</span>
+                  </button>
+                  {props.pages
+                    .filter((p) => !p.archived && !p.is_template && p.id !== page.id)
+                    .map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          props.onMovePage?.(page.id, p.id);
+                          setMoveOpen(false);
+                          setMoreOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs hover:bg-hover ${
+                          page.parent_id === p.id ? 'font-semibold text-accent' : 'text-fg'
+                        }`}
+                      >
+                        <PageIcon icon={p.icon} isDatabase={p.is_database} size="xs" />
+                        <span className="truncate">{p.title || 'Untitled'}</span>
+                      </button>
+                    ))}
+                </div>
+              )}
+              {!trashed && (
+                <MenuItem
+                  icon={<FilePlus className="h-4 w-4" />}
+                  onSelect={() => {
+                    setMoreOpen(false);
+                    props.onAddSubpage(page.id);
+                  }}
+                >
+                  Add a sub-page
+                </MenuItem>
+              )}
+              {!trashed && (
+                <MenuItem
+                  icon={<Trash2 className="h-4 w-4" />}
+                  danger
+                  onSelect={() => {
+                    setMoreOpen(false);
+                    props.onTrashPage(page.id);
+                  }}
+                >
+                  Move to Trash
+                </MenuItem>
+              )}
+              {!trashed && (
+                <>
                   <MenuSeparator />
                   <MenuItem
                     role="menuitemcheckbox"
@@ -430,21 +525,34 @@ export function TopBar(props: TopBarProps) {
                   >
                     Lock page
                   </MenuItem>
-                  <MenuSeparator />
-                  <MenuItem
-                    icon={<Trash2 className="h-4 w-4" />}
-                    danger
-                    onSelect={() => {
-                      setMoreOpen(false);
-                      props.onTrashPage(page.id);
-                    }}
-                  >
-                    Move to Trash
-                  </MenuItem>
                 </>
               )}
               <MenuSeparator />
+              {props.onExportPage && (
+                <MenuItem
+                  icon={<Download className="h-4 w-4" />}
+                  onSelect={() => {
+                    setMoreOpen(false);
+                    props.onExportPage?.(page.id);
+                  }}
+                >
+                  Export
+                </MenuItem>
+              )}
+              <MenuItem
+                icon={<Download className="h-4 w-4" />}
+                onSelect={() => {
+                  setMoreOpen(false);
+                  props.onImportFromNotion();
+                }}
+              >
+                Import from Notion
+              </MenuItem>
+              <MenuSeparator />
               <div className="px-4 py-1 text-[12px] leading-5 text-fg-tertiary">
+                {props.wordCount !== undefined && (
+                  <div>Word count: {props.wordCount.toLocaleString()}</div>
+                )}
                 Last edited{editor ? ` by ${editor}` : ''}
                 <br />
                 {formatEditedStamp(page.updated_at, now)}

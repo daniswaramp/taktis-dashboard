@@ -18,6 +18,7 @@ import {
   Minus,
   Paperclip,
   Quote,
+  Table,
   Type,
 } from 'lucide-react';
 import type { SlashItem } from '@/lib/editor/slashItems';
@@ -28,6 +29,7 @@ const ICONS: Record<string, typeof Type> = {
   h2: Heading2,
   h3: Heading3,
   todo: CheckSquare,
+  table: Table,
   bullet: List,
   numbered: ListOrdered,
   toggle: ChevronRight,
