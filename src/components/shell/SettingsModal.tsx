@@ -1,11 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, KeyRound, Lock, Plug, Settings, Trash2, X } from 'lucide-react';
+import { Check, Copy, KeyRound, Lock, Monitor, Moon, Palette, Plug, Settings, Sun, Trash2, X } from 'lucide-react';
 import { getBrowserClient } from '@/lib/supabase-browser';
+import { THEME_OPTIONS, type ThemeSetting } from '@/lib/theme';
 import type { ApiKeyRecord, OAuthClientRecord } from '@/lib/types';
+import { useTheme } from '../ui/useTheme';
 
-export type SettingsTab = 'snippets' | 'keys' | 'oauth' | 'password';
+export type SettingsTab = 'snippets' | 'appearance' | 'keys' | 'oauth' | 'password';
+
+const THEME_ICONS: Record<ThemeSetting, typeof Sun> = {
+  light: Sun,
+  dark: Moon,
+  system: Monitor,
+};
 
 /**
  * Settings dialog. "Connections / MCP" (first tab) holds the MCP URLs, config snippets and REST
@@ -28,6 +36,7 @@ export function SettingsModal({
     if (message) onError(message);
   };
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(initialTab);
+  const { setting: themeSetting, resolved: resolvedTheme, setTheme } = useTheme();
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordSaving, setPasswordSaving] = useState(false);
@@ -249,6 +258,7 @@ export function SettingsModal({
               {(
                 [
                   { id: 'snippets', label: 'Connections / MCP', icon: Plug },
+                  { id: 'appearance', label: 'Appearance', icon: Palette },
                   { id: 'keys', label: 'API keys', icon: KeyRound },
                   { id: 'oauth', label: 'OAuth 2.1 clients', icon: Lock },
                   { id: 'password', label: 'Password', icon: Settings },
@@ -276,6 +286,44 @@ export function SettingsModal({
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+              {settingsTab === 'appearance' && (
+                <div className="space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-fg">Theme</h3>
+                    <p className="mt-1 text-xs text-fg-secondary">
+                      Choose how Taktis Workspace looks on this device. Currently using{' '}
+                      <span className="font-medium text-fg">{resolvedTheme}</span> mode.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="Theme">
+                    {THEME_OPTIONS.map((option) => {
+                      const Icon = THEME_ICONS[option.value];
+                      const active = themeSetting === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => setTheme(option.value)}
+                          className={`flex items-center justify-between rounded-lg border px-3.5 py-3 text-left transition-colors ${
+                            active
+                              ? 'border-accent bg-active text-fg'
+                              : 'border-line bg-surface text-fg-secondary hover:bg-hover hover:text-fg'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                            <span className="text-sm font-medium">{option.label}</span>
+                          </span>
+                          {active && <Check className="h-4 w-4 text-accent" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {settingsTab === 'keys' && (
                 <>
                   <form onSubmit={(e) => void handleCreateApiKey(e)} className="flex gap-2">
