@@ -10,6 +10,7 @@ import {
   getBlockText,
   isEmptyOps,
   normalizeRichText,
+  parseInlineMarkdownToSpans,
   richTextToPlain,
   summarizeOps,
   type BlockLike,
@@ -484,5 +485,115 @@ describe('performance: 1,000-block page', () => {
     assert.deepEqual(back.map((b) => b.id), big.map((b) => b.id));
     assert.deepEqual(back.map(strip).map((b) => b.content), big.map(strip).map((b) => b.content));
     assert.ok(isEmptyOps(diffBlocks(big, back)));
+  });
+});
+
+describe('parseInlineMarkdownToSpans and blocksToDoc fallback', () => {
+  it('renders user-reported TAKTIS inline markdown examples as formatted TipTap marks', () => {
+    const inputBlocks: BlockLike[] = [
+      { id: 'm1', type: 'paragraph', content: { text: '**Prinsip Operasional & Pricing:**' } },
+      {
+        id: 'm2',
+        type: 'paragraph',
+        content: {
+          text: '**Standar Arsitektur:** *Near-Free & Commercial-Safe* (Cloudflare Pages/R2 + Supabase + Self-hosted n8n/FFmpeg).',
+        },
+      },
+      {
+        id: 'm3',
+        type: 'paragraph',
+        content: {
+          text: '**Standar Markup Komersial:** **25% – 30%** di atas Skema Aktual (surplus dialokasikan untuk profit & modal langganan AI Tools).',
+        },
+      },
+      {
+        id: 'm4',
+        type: 'paragraph',
+        content: {
+          text: '**Format Penomoran Proposal:** `[CC/MM/YY/NN]` sesuai file standar di *Templates & Assets*.',
+        },
+      },
+    ];
+
+    const doc = blocksToDoc(inputBlocks);
+    const out = docToBlocks(doc);
+
+    assert.equal(out[0].content.text, 'Prinsip Operasional & Pricing:');
+    assert.deepEqual(out[0].rich_text, [span('Prinsip Operasional & Pricing:', { bold: true })]);
+
+    assert.equal(
+      out[1].content.text,
+      'Standar Arsitektur: Near-Free & Commercial-Safe (Cloudflare Pages/R2 + Supabase + Self-hosted n8n/FFmpeg).',
+    );
+    assert.equal(out[1].rich_text?.[0].annotations.bold, true);
+    assert.equal(out[1].rich_text?.[2].text, 'Near-Free & Commercial-Safe');
+    assert.equal(out[1].rich_text?.[2].annotations.italic, true);
+
+    assert.equal(
+      out[2].content.text,
+      'Standar Markup Komersial: 25% – 30% di atas Skema Aktual (surplus dialokasikan untuk profit & modal langganan AI Tools).',
+    );
+    assert.equal(out[2].rich_text?.[0].annotations.bold, true);
+    assert.equal(out[2].rich_text?.[2].text, '25% – 30%');
+    assert.equal(out[2].rich_text?.[2].annotations.bold, true);
+
+    assert.equal(
+      out[3].content.text,
+      'Format Penomoran Proposal: [CC/MM/YY/NN] sesuai file standar di Templates & Assets.',
+    );
+    assert.equal(out[3].rich_text?.find((s) => s.text === '[CC/MM/YY/NN]')?.annotations.code, true);
+    assert.equal(out[3].rich_text?.find((s) => s.text === 'Templates & Assets')?.annotations.italic, true);
+
+    for (const block of out) {
+      assert.ok(!String(block.content.text).includes('**'));
+      assert.ok(!String(block.content.text).includes('`'));
+    }
+  });
+
+  it('supports links, strikethrough, bold+italic, and nested inline formatting', () => {
+    const spans = parseInlineMarkdownToSpans(
+      '***Urgent*** ~~old~~ **[Taktis Docs](https://example.com/docs)** and [**bold link**](https://example.com/b)',
+    );
+    assert.ok(spans);
+    assert.equal(spans.find((s) => s.text === 'Urgent')?.annotations.bold, true);
+    assert.equal(spans.find((s) => s.text === 'Urgent')?.annotations.italic, true);
+    assert.equal(spans.find((s) => s.text === 'old')?.annotations.strikethrough, true);
+    const docsSpan = spans.find((s) => s.text === 'Taktis Docs');
+    assert.equal(docsSpan?.href, 'https://example.com/docs');
+    assert.equal(docsSpan?.annotations.bold, true);
+    const boldLinkSpan = spans.find((s) => s.text === 'bold link');
+    assert.equal(boldLinkSpan?.href, 'https://example.com/b');
+    assert.equal(boldLinkSpan?.annotations.bold, true);
+  });
+
+  it('leaves plain text, arithmetic, snake_case, unclosed markers, and code blocks untouched', () => {
+    assert.equal(parseInlineMarkdownToSpans('Plain sentence without markdown.'), null);
+    assert.equal(parseInlineMarkdownToSpans('Compute 2 * 3 * 4 today'), null);
+    assert.equal(parseInlineMarkdownToSpans('snake_case_name stays literal'), null);
+    assert.equal(parseInlineMarkdownToSpans('**Navigasi Hub Workspace:'), null);
+
+    const blocks: BlockLike[] = [
+      { id: 'c1', type: 'code', content: { text: '**not bold** *not italic*', language: 'markdown' } },
+      { id: 'p1', type: 'paragraph', content: { text: '2 * 3 * 4 and snake_case_name' } },
+      { id: 'p2', type: 'paragraph', content: { text: '**Navigasi Hub Workspace:' } },
+    ];
+    const doc = blocksToDoc(blocks);
+    const back = docToBlocks(doc);
+    assert.equal(back[0].content.text, '**not bold** *not italic*');
+    assert.equal(back[1].content.text, '2 * 3 * 4 and snake_case_name');
+    assert.equal(back[2].content.text, '**Navigasi Hub Workspace:');
+    assert.ok(isEmptyOps(diffBlocks(blocks, back)));
+  });
+
+  it('prefers valid existing rich_text over markdown fallback', () => {
+    const block: BlockLike = {
+      id: 'rt1',
+      type: 'paragraph',
+      content: { text: '**literal**' },
+      rich_text: [span('**literal**', { italic: true })],
+    };
+    const out = docToBlocks(blocksToDoc([block]))[0];
+    assert.equal(out.content.text, '**literal**');
+    assert.deepEqual(out.rich_text, [span('**literal**', { italic: true })]);
   });
 });

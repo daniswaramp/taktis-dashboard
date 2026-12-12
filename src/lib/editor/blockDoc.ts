@@ -316,7 +316,99 @@ function marksFromSpan(span: RichTextSpan): PMMark[] {
   return marks;
 }
 
-function inlineFromSpans(spans: readonly RichTextSpan[]): PMNode[] {
+function pushSpan(
+  out: RichTextSpan[],
+  text: string,
+  annotations: RichTextAnnotations,
+  href?: string,
+): void {
+  if (!text) return;
+  const span: RichTextSpan = { text, annotations: { ...annotations } };
+  if (href) span.href = href;
+  out.push(span);
+}
+
+const INLINE_MARKDOWN_RE =
+  /(\[[^\]]+\]\((?:[^()\n]+|\([^()\n]*\))+\)|\*\*\*(?=\S)(?:(?!\*\*\*)[^\n])*?\S\*\*\*|\*\*(?=\S)(?:(?!\*\*)[^\n])*?\S\*\*|~~(?=\S)(?:(?!~~)[^\n])*?\S~~|`[^`\n]+`|(?<!\*)\*(?!\*)(?=\S)[^*\n]*[^\s*\n]\*(?!\*))/g;
+
+function appendInlineMarkdown(
+  text: string,
+  baseAnnotations: RichTextAnnotations,
+  baseHref: string | undefined,
+  out: RichTextSpan[],
+): boolean {
+  if (!text) return false;
+  const re = new RegExp(INLINE_MARKDOWN_RE.source, 'g');
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let matched = false;
+
+  while ((match = re.exec(text)) !== null) {
+    matched = true;
+    if (match.index > lastIdx) {
+      pushSpan(out, text.slice(lastIdx, match.index), baseAnnotations, baseHref);
+    }
+    const token = match[0];
+    if (token.startsWith('[')) {
+      const linkMatch = token.match(/^\[([^\]]+)\]\(((?:[^()\n]+|\([^()\n]*\))+)\)$/);
+      if (linkMatch) {
+        const [, label, href] = linkMatch;
+        appendInlineMarkdown(label, baseAnnotations, href, out);
+      } else {
+        pushSpan(out, token, baseAnnotations, baseHref);
+      }
+    } else if (token.startsWith('***') && token.endsWith('***')) {
+      appendInlineMarkdown(
+        token.slice(3, -3),
+        { ...baseAnnotations, bold: true, italic: true },
+        baseHref,
+        out,
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
+      appendInlineMarkdown(token.slice(2, -2), { ...baseAnnotations, bold: true }, baseHref, out);
+    } else if (token.startsWith('~~') && token.endsWith('~~')) {
+      appendInlineMarkdown(
+        token.slice(2, -2),
+        { ...baseAnnotations, strikethrough: true },
+        baseHref,
+        out,
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      pushSpan(out, token.slice(1, -1), { ...baseAnnotations, code: true }, baseHref);
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      appendInlineMarkdown(token.slice(1, -1), { ...baseAnnotations, italic: true }, baseHref, out);
+    }
+    lastIdx = match.index + token.length;
+  }
+
+  if (!matched) {
+    pushSpan(out, text, baseAnnotations, baseHref);
+    return false;
+  }
+
+  if (lastIdx < text.length) {
+    pushSpan(out, text.slice(lastIdx), baseAnnotations, baseHref);
+  }
+  return true;
+}
+
+/**
+ * Parses inline Markdown (`**bold**`, `*italic*`, `***bold italic***`, `~~strike~~`, `` `code` ``,
+ * `[label](href)`) and stray `<aside>` tags into normalized rich-text spans. Returns `null` when
+ * the input has no inline Markdown syntax so plain strings stay unboxed.
+ */
+export function parseInlineMarkdownToSpans(rawText: string): RichTextSpan[] | null {
+  const cleaned = rawText.replace(/<\/?aside[^>]*>/gi, '');
+  const asideStripped = cleaned !== rawText;
+  if (!asideStripped && !/[*~`[<]/.test(cleaned)) return null;
+
+  const raw: RichTextSpan[] = [];
+  const matched = appendInlineMarkdown(cleaned, PLAIN_ANNOTATIONS, undefined, raw);
+  if (!matched && !asideStripped) return null;
+  return normalizeSpans(raw);
+}
+
+export function inlineFromSpans(spans: readonly RichTextSpan[]): PMNode[] {
   const out: PMNode[] = [];
   for (const span of spans) {
     const marks = marksFromSpan(span);
@@ -402,7 +494,10 @@ export function blockToNode(input: BlockLike): PMNode {
   const extra = splitExtra(type, content);
 
   const withInline = (node: PMNode, text: string): PMNode => {
-    const inline = b.rich_text ? inlineFromSpans(b.rich_text) : inlineFromSpans(text ? [{ text, annotations: PLAIN_ANNOTATIONS }] : []);
+    const spans = b.rich_text ?? (text ? parseInlineMarkdownToSpans(text) : null);
+    const inline = spans
+      ? inlineFromSpans(spans)
+      : inlineFromSpans(text ? [{ text, annotations: PLAIN_ANNOTATIONS }] : []);
     if (inline.length) node.content = inline;
     return node;
   };

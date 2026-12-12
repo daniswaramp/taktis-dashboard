@@ -8,7 +8,9 @@ import {
   blocksToDoc,
   diffBlocks,
   docToBlocks,
+  inlineFromSpans,
   isEmptyOps,
+  parseInlineMarkdownToSpans,
   type BlockLike,
   type PMDoc,
   type SaveOps,
@@ -303,6 +305,7 @@ export function PageBlockEditor({
   onActiveBlockChangeRef.current = onActiveBlockChange;
 
   const insertMarkdownRef = useRef<(markdown: string) => Promise<void>>(async () => {});
+  const editorRef = useRef<Editor | null>(null);
 
   const editorOptions = useMemo(
     () => ({
@@ -320,12 +323,27 @@ export function PageBlockEditor({
         handlePaste: (_view: unknown, event: ClipboardEvent) => {
           if (readOnly) return false;
           const pasted = event.clipboardData?.getData('text/plain') ?? '';
-          if (!pasted || !pasted.includes('\n')) return false;
-          const isMdBlock = /(^|\n)\s*(#{1,3}\s+|[-*+]\s+|\d+\.\s+|>\s+|```|---|\*\*\*|<aside)/m.test(pasted);
-          if (!isMdBlock) return false;
-          event.preventDefault();
-          void insertMarkdownRef.current(pasted);
-          return true;
+          if (!pasted) return false;
+          const html = event.clipboardData?.getData('text/html') ?? '';
+
+          if (pasted.includes('\n')) {
+            const isMdBlock = /(^|\n)\s*(#{1,3}\s+|[-*+]\s+|\d+\.\s+|>\s+|```|---|\*\*\*|<aside)/m.test(pasted);
+            const hasPlainInlineMd = !html && Boolean(parseInlineMarkdownToSpans(pasted));
+            if (!isMdBlock && !hasPlainInlineMd) return false;
+            event.preventDefault();
+            void insertMarkdownRef.current(pasted);
+            return true;
+          }
+
+          if (!html) {
+            const spans = parseInlineMarkdownToSpans(pasted);
+            if (spans && spans.length > 0 && editorRef.current) {
+              event.preventDefault();
+              editorRef.current.commands.insertContent(inlineFromSpans(spans));
+              return true;
+            }
+          }
+          return false;
         },
       },
       onUpdate: ({ editor: e }: { editor: Editor }) => {
@@ -345,6 +363,7 @@ export function PageBlockEditor({
   );
 
   const editor = useEditor(editorOptions);
+  editorRef.current = editor;
 
   const insertMarkdownToPage = useCallback(
     async (markdown: string) => {
