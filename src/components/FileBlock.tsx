@@ -619,8 +619,20 @@ export function FileBlock({
     return null;
   };
 
+  const isInlineImage =
+    (previewKind === 'image' || previewKind === 'svg') &&
+    showPreview &&
+    !renaming &&
+    !editingText;
+
   return (
-    <div className="n-border n-card-surface rounded-[6px] border p-3">
+    <div
+      className={
+        isInlineImage
+          ? 'group/img relative my-1'
+          : 'n-border n-card-surface rounded-[6px] border p-3'
+      }
+    >
       <input
         ref={replaceInputRef}
         type="file"
@@ -634,7 +646,89 @@ export function FileBlock({
         }}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {isInlineImage ? (
+        <div
+          className="relative inline-block max-w-full overflow-hidden rounded-md"
+          style={{
+            backgroundImage:
+              previewKind === 'svg' || fileRecord.name.toLowerCase().endsWith('.png')
+                ? 'radial-gradient(color-mix(in srgb, var(--text-secondary) 14%, transparent) 1px, transparent 1px)'
+                : undefined,
+            backgroundSize: '12px 12px',
+          }}
+        >
+          <img
+            src={inlineUrl}
+            alt={fileRecord.name}
+            onClick={() => setLightboxOpen(true)}
+            className="block max-h-[520px] max-w-full cursor-zoom-in rounded-md object-contain"
+          />
+          <div className="absolute right-2 top-2 flex items-center gap-0.5 rounded-md border border-line bg-surface/95 p-0.5 text-fg opacity-0 shadow-sm transition-opacity group-hover/img:opacity-100 focus-within:opacity-100">
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(true)}
+              title="Expand preview"
+              aria-label="Expand preview"
+              className="btn-press rounded p-1.5 text-fg-secondary hover:bg-hover hover:text-fg"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+            <a
+              href={`/api/v1/files/${fileRecord.id}/download`}
+              download={fileRecord.name}
+              title="Download"
+              aria-label="Download"
+              className="btn-press rounded p-1.5 text-fg-secondary hover:bg-hover hover:text-fg"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </a>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setRenameDraft(fileRecord.name);
+                setRenaming(true);
+              }}
+              title="Rename"
+              aria-label="Rename"
+              className="btn-press rounded p-1.5 text-fg-secondary hover:bg-hover hover:text-fg disabled:opacity-50"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => replaceInputRef.current?.click()}
+              title="Replace file"
+              aria-label="Replace file"
+              className="btn-press rounded p-1.5 text-fg-secondary hover:bg-hover hover:text-fg disabled:opacity-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowPreview(false)}
+              title="Hide preview"
+              aria-label="Hide preview"
+              className="btn-press rounded p-1.5 text-fg-secondary hover:bg-hover hover:text-fg"
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleDelete()}
+              title="Delete file"
+              aria-label="Delete file"
+              className="btn-press rounded p-1.5 text-danger-fg hover:bg-danger-subtle disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <span className="n-border flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border">
             {previewKind === 'image' || previewKind === 'svg' ? (
@@ -782,8 +876,10 @@ export function FileBlock({
         </div>
       </div>
 
-      {previewKind !== 'none' && showPreview && (
-        <div className="anim-view mt-3">{renderPreviewBody(false)}</div>
+          {previewKind !== 'none' && showPreview && (
+            <div className="anim-view mt-3">{renderPreviewBody(false)}</div>
+          )}
+        </>
       )}
 
       {error && <p className="mt-2 text-xs text-danger-fg">{error}</p>}

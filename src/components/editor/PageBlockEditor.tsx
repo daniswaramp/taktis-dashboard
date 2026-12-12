@@ -3,13 +3,17 @@
 import './editor.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, ReactNodeViewRenderer, useEditor, type Editor } from '@tiptap/react';
+import type { EditorView } from '@tiptap/pm/view';
 import type { SuggestionProps } from '@tiptap/suggestion';
+import { X } from 'lucide-react';
 import {
   blocksToDoc,
+  defaultNewId,
   diffBlocks,
   docToBlocks,
   inlineFromSpans,
   isEmptyOps,
+  NODE,
   parseInlineMarkdownToSpans,
   type BlockLike,
   type PMDoc,
@@ -19,6 +23,7 @@ import { AtomBlock, createEditorExtensions } from '@/lib/editor/extensions';
 import { filterSlashItems, SLASH_ITEMS, type SlashItem } from '@/lib/editor/slashItems';
 import { parseNotionMarkdownToBlocks } from '@/lib/notion-import';
 import type { Block, FileRecord, Page } from '@/lib/types';
+import { uploadFileViaSignedUrl } from '../FileBlock';
 import { AtomBlockView, EditorEmbedContext } from './AtomBlockView';
 import { BubbleToolbar } from './BubbleToolbar';
 import { DragHandleGutter } from './DragHandleGutter';
@@ -76,6 +81,23 @@ const AtomWithView = AtomBlock.extend({
     return ReactNodeViewRenderer(AtomBlockView);
   },
 });
+
+function normalizePastedFile(file: File, index: number): File {
+  if (file.name && !/^image\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+    return file;
+  }
+  const mime = file.type || 'image/png';
+  let ext = 'png';
+  if (mime === 'image/jpeg' || mime === 'image/jpg') ext = 'jpg';
+  else if (mime === 'image/webp') ext = 'webp';
+  else if (mime === 'image/gif') ext = 'gif';
+  else if (mime === 'image/svg+xml') ext = 'svg';
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const suffix = index > 0 ? `-${index + 1}` : '';
+  return new File([file], `image-${stamp}${suffix}.${ext}`, { type: mime });
+}
 
 function buildBatchPayload(ops: SaveOps, baseline: Block[], nextBlocks: BlockLike[]) {
   const posById = new Map<string, number>();
@@ -186,6 +208,12 @@ export function PageBlockEditor({
   membersRef.current = members;
   const allPagesRef = useRef<Page[]>(allPages);
   allPagesRef.current = allPages;
+  const filesRef = useRef<FileRecord[]>(files);
+  filesRef.current = files;
+  const onFilesUpdatedRef = useRef(onFilesUpdated);
+  onFilesUpdatedRef.current = onFilesUpdated;
+
+  const [uploadNotice, setUploadNotice] = useState<{ kind: 'uploading' | 'error'; message: string } | null>(null);
 
   const [slash, setSlash] = useState<SuggestionState<SlashItem> | null>(null);
   const slashRef = useRef<SuggestionState<SlashItem> | null>(null);
@@ -305,6 +333,7 @@ export function PageBlockEditor({
   onActiveBlockChangeRef.current = onActiveBlockChange;
 
   const insertMarkdownRef = useRef<(markdown: string) => Promise<void>>(async () => {});
+  const uploadFilesRef = useRef<(incoming: File[], dropPos?: number | null) => Promise<void>>(async () => {});
   const editorRef = useRef<Editor | null>(null);
 
   const editorOptions = useMemo(
@@ -322,6 +351,21 @@ export function PageBlockEditor({
         },
         handlePaste: (_view: unknown, event: ClipboardEvent) => {
           if (readOnly) return false;
+          const items = Array.from(event.clipboardData?.items ?? []);
+          const itemImages = items
+            .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+            .map((item) => item.getAsFile())
+            .filter((f): f is File => Boolean(f));
+          const pastedImages =
+            itemImages.length > 0
+              ? itemImages
+              : Array.from(event.clipboardData?.files ?? []).filter((f) => f.type.startsWith('image/'));
+          if (pastedImages.length > 0) {
+            event.preventDefault();
+            void uploadFilesRef.current(pastedImages);
+            return true;
+          }
+
           const pasted = event.clipboardData?.getData('text/plain') ?? '';
           if (!pasted) return false;
           const html = event.clipboardData?.getData('text/html') ?? '';
@@ -344,6 +388,15 @@ export function PageBlockEditor({
             }
           }
           return false;
+        },
+        handleDrop: (view: EditorView, event: DragEvent, _slice: unknown, moved: boolean) => {
+          if (readOnly || moved) return false;
+          const dropped = Array.from(event.dataTransfer?.files ?? []);
+          if (dropped.length === 0) return false;
+          event.preventDefault();
+          const coords = view.posAtCoords({ left: event.clientX, top: event.clientY });
+          void uploadFilesRef.current(dropped, coords?.pos ?? null);
+          return true;
         },
       },
       onUpdate: ({ editor: e }: { editor: Editor }) => {
@@ -388,6 +441,107 @@ export function PageBlockEditor({
     [readOnly, editor, pageId, onReloadPage]
   );
   insertMarkdownRef.current = insertMarkdownToPage;
+
+  const uploadAndInsertFiles = useCallback(
+    async (incoming: File[], dropPos: number | null = null) => {
+      if (readOnly || incoming.length === 0) return;
+      const targetPageId = mountedPageIdRef.current;
+      const ed = editorRef.current;
+      if (!ed || ed.isDestroyed) return;
+
+      setUploadNotice({
+        kind: 'uploading',
+        message: incoming.length === 1 ? `Uploading ${normalizePastedFile(incoming[0], 0).name}…` : `Uploading ${incoming.length} files…`,
+      });
+
+      let lastInsertedBlockId: string | null = null;
+      try {
+        for (let idx = 0; idx < incoming.length; idx++) {
+          if (mountedPageIdRef.current !== targetPageId) return;
+          const namedFile = normalizePastedFile(incoming[idx], idx);
+          // Do not pass blockId yet because the file atom block is not in Postgres yet.
+          const uploaded = await uploadFileViaSignedUrl(namedFile, { pageId: targetPageId });
+          if (mountedPageIdRef.current !== targetPageId) return;
+
+          filesRef.current = [uploaded, ...filesRef.current];
+          onFilesUpdatedRef.current(filesRef.current);
+
+          const activeEd = editorRef.current;
+          if (!activeEd || activeEd.isDestroyed) return;
+          const { state } = activeEd;
+          const atomType = state.schema.nodes[NODE.atom];
+          const paraType = state.schema.nodes[NODE.paragraph];
+          if (!atomType) continue;
+
+          const newBlockId = defaultNewId();
+          const atomNode = atomType.create({
+            blockId: newBlockId,
+            blockType: 'file',
+            content: { file_id: uploaded.id },
+          });
+
+          const tr = state.tr;
+          let replacedEmptyPara = false;
+
+          if (lastInsertedBlockId) {
+            let afterOffset = tr.doc.content.size;
+            let offset = 0;
+            for (let i = 0; i < tr.doc.childCount; i++) {
+              const child = tr.doc.child(i);
+              if (child.attrs?.blockId === lastInsertedBlockId) {
+                afterOffset = offset + child.nodeSize;
+                break;
+              }
+              offset += child.nodeSize;
+            }
+            tr.insert(afterOffset, atomNode);
+          } else if (dropPos !== null) {
+            const clamped = Math.max(0, Math.min(dropPos, tr.doc.content.size));
+            const $drop = tr.doc.resolve(clamped);
+            const insertAt = $drop.depth >= 1 ? $drop.after(1) : tr.doc.content.size;
+            tr.insert(insertAt, atomNode);
+          } else {
+            const { $from } = state.selection;
+            if ($from.depth >= 1 && $from.parent.type.name === NODE.paragraph && $from.parent.content.size === 0) {
+              tr.replaceWith($from.before(1), $from.after(1), atomNode);
+              replacedEmptyPara = true;
+            } else {
+              const insertAt = $from.depth >= 1 ? $from.after(1) : tr.doc.content.size;
+              tr.insert(insertAt, atomNode);
+            }
+          }
+
+          const lastChild = tr.doc.lastChild;
+          if (paraType && lastChild?.attrs?.blockId === newBlockId) {
+            tr.insert(tr.doc.content.size, paraType.create({ blockId: defaultNewId(), extra: null }));
+          }
+
+          if (replacedEmptyPara && idx === incoming.length - 1) {
+            tr.scrollIntoView();
+          }
+          activeEd.view.dispatch(tr.scrollIntoView());
+          lastInsertedBlockId = newBlockId;
+        }
+
+        if (mountedPageIdRef.current === targetPageId) {
+          setUploadNotice(null);
+          const activeEd = editorRef.current;
+          if (activeEd && !activeEd.isDestroyed) {
+            await flushSaveRef.current(activeEd);
+          }
+        }
+      } catch (err) {
+        if (mountedPageIdRef.current === targetPageId) {
+          setUploadNotice({
+            kind: 'error',
+            message: err instanceof Error ? err.message : 'Failed to upload image',
+          });
+        }
+      }
+    },
+    [readOnly]
+  );
+  uploadFilesRef.current = uploadAndInsertFiles;
 
   // Reset editor document when switching to a different page
   useEffect(() => {
@@ -485,6 +639,28 @@ export function PageBlockEditor({
   return (
     <EditorEmbedContext.Provider value={embedCtx}>
       <div ref={containerRef} className="relative pl-12">
+        {uploadNotice && (
+          <div
+            role="status"
+            className={`mb-2 flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs ${
+              uploadNotice.kind === 'error'
+                ? 'border-danger/30 bg-danger-subtle text-danger-fg'
+                : 'border-line bg-sidebar text-fg-secondary'
+            }`}
+          >
+            <span>{uploadNotice.message}</span>
+            {uploadNotice.kind === 'error' && (
+              <button
+                type="button"
+                aria-label="Dismiss upload error"
+                onClick={() => setUploadNotice(null)}
+                className="rounded p-0.5 hover:bg-hover"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            )}
+          </div>
+        )}
         <EditorContent editor={editor} />
         {editor && !readOnly && (
           <>
